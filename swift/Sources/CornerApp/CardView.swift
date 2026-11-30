@@ -203,7 +203,7 @@ struct CornerBody: View {
                 if model.checkInOpen && !rest && !prompt { CheckInView().modifier(model.grow(.hover)) }
                 if model.feedbackOpen { FeedbackView().modifier(model.grow(.hover)) }
                 if model.alertTask != nil { AlertView().padding(.bottom, m.gapY) }
-                if !prompt { FocusView().modifier(model.grow(.focus)) } // (it stays while the chart is open under the chips)
+                if !prompt && !model.askedIsNext { FocusView().modifier(model.grow(.focus)) } // (it stays while the chart is open under the chips)
                 if !rest && !prompt { ActionRow().modifier(model.grow(.hover)) }
                 if tasksView && model.addOpen && !rest && !prompt { AddBox().modifier(model.grow(.tasks)) }
                 if tasksView && model.allOpen && !rest && !prompt { TaskListCard().modifier(model.grow(.tasks)) }

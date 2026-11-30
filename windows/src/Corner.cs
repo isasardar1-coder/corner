@@ -498,6 +498,7 @@ namespace Corner
         [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
         [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
         [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+        [DllImport("shell32.dll")] internal static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);
 
         static readonly IEasingFunction Out = Frozen(new QuinticEase { EasingMode = EasingMode.EaseOut });
         static readonly IEasingFunction Soft = Frozen(new CubicEase { EasingMode = EasingMode.EaseOut });
@@ -1526,6 +1527,10 @@ namespace Corner
             // a test run is one instance per data folder, so renders never wait on (or get blocked by) another test copy
             mutex = new System.Threading.Mutex(true, "Corner.Todo.SingleInstance" + (test ? ".Test." + Store.Dir.ToLowerInvariant().GetHashCode().ToString("x") : ""), out created);
             if (!created) return;
+            // Its own name on the taskbar. Without one Windows matches Corner.exe to its shortcut in the Start menu (the
+            // one in Startup counts) and draws that shortcut's icon, the file's logo, on the taskbar in Full Mode,
+            // whatever icon the window has. With one that matches no shortcut, the window's icon is used (HotIcon.cs).
+            try { Shell.SetCurrentProcessExplicitAppUserModelID("Corner.FullMode"); } catch { }
             // Corner draws itself without the graphics card. Asked to use it, WPF sets up a 3D device, and on a laptop
             // whose graphics share the main memory (Intel Iris Xe here) that alone took about 300 MB, for as long as
             // Corner ran, whatever was on the screen: an empty window cost the same. A panel this small is drawn as

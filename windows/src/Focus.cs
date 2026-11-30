@@ -83,9 +83,10 @@ namespace Corner
             DrawActions();
         }
 
-        /// The task "Ready for the next one?" is asking about, while it asks. The prompt is then the one place that names
-        /// it: the next-task box (FocusLayout) and its row in the list (HideAsked) are hidden until it is answered.
-        string AskedId { get { return alertKind == 2 && alertBox != null && alertBox.Visibility == Visibility.Visible ? alertTaskId : null; } }
+        /// The task a prompt ("Time's up" or "Ready for the next one?") is asking about, while it asks. The prompt is then
+        /// the one place that names it: the next-task box (FocusLayout) and its row in the list (HideAsked) are hidden
+        /// until it is answered.
+        string AskedId { get { return alertKind != 0 && alertBox != null && alertBox.Visibility == Visibility.Visible ? alertTaskId : null; } }
 
         /// Hides the asked task's row in the list and shows the others. The row stays in `rows`, so dragging still counts it.
         void HideAsked()

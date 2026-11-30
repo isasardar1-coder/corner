@@ -67,6 +67,7 @@ struct TaskListCard: View {
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(active.enumerated()), id: \.element.id) { pair in
                 TaskRow(t: pair.element, dragging: dragId != nil)
+                    .modifier(AskedAway(on: pair.element.id == model.askedId)) // a prompt is naming this task: not here too
                     .background(GeometryReader { g in Color.clear.preference(key: RowHeightKey.self, value: [pair.element.id: g.size.height]) })
                     .offset(y: offset(pair.offset, active))
                     .zIndex(dragId == pair.element.id ? 5 : 0)
@@ -163,6 +164,19 @@ struct TaskListCard: View {
                 model.dragging = false
                 withAnimation(.easeOut(duration: 0.16)) { model.moveTask(from: d, to: to) }
             }
+    }
+}
+
+/// A row folded away while a prompt names its task (AppModel.askedId). It stays in the list, with no height, so
+/// dragging the other rows still counts it.
+struct AskedAway: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        content
+            .frame(height: on ? 0 : nil, alignment: .top)
+            .clipped()
+            .opacity(on ? 0 : 1)
+            .allowsHitTesting(!on)
     }
 }
 

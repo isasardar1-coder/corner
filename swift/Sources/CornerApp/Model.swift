@@ -800,6 +800,12 @@ final class AppModel: ObservableObject {
 
     var alertHolds: Bool { return alertTask != nil }
 
+    /// The task a prompt ("Time's up" or "Ready for the next one?") is asking about, while it asks. The prompt is then
+    /// the one place that names it: the next-task box (CardView.swift) and its row in the list (TasksView.swift) are
+    /// hidden until it is answered.
+    var askedId: String? { return alertTask?.id }
+    var askedIsNext: Bool { guard let id = askedId else { return false }; return upcoming().first?.id == id }
+
     /// Makes sure the prompt is seen: alone in the corner if the panel was closed, on top of it otherwise.
     func showAlert() {
         if alertTask == nil { clearAlert(); return }
