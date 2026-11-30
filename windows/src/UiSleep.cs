@@ -304,10 +304,18 @@ namespace Corner
         static string DipLine() { return DipLines[nudgeRandom.Next(DipLines.Length)]; }
 
         /// One random line on a card in Corner's own look, at its corner (Toast.cs); a tray balloon if that fails.
-        void ShowNudge(string line)
+        /// Under the line goes `note`, the sentence that says when it starts (StartNote).
+        void ShowNudge(string line, string note = null)
         {
-            try { ShowToast(line); }
-            catch (Exception ex) { Store.Log(ex); try { tray.ShowBalloonTip(10000, "Corner", line, WF.ToolTipIcon.None); } catch { } }
+            try { ShowToast(line, note); }
+            catch (Exception ex) { Store.Log(ex); try { tray.ShowBalloonTip(ToastMs, "Corner", note == null ? line : line + " " + note, WF.ToolTipIcon.None); } catch { } }
+        }
+
+        /// "Peak starts at 5:15pm." or "Dip starts at 2:15pm.", in the clock the user chose (24h or am/pm).
+        static string StartNote(bool dip, DateTime from)
+        {
+            EnergyDay.Use12 = Settings.Get("Clock12", EnergyDay.Use12 ? 1 : 0) > 0.5;
+            return (dip ? "Dip" : "Peak") + " starts at " + EnergyDay.Clock(from) + ".";
         }
 
         static readonly string[] DipLines =
@@ -385,7 +393,7 @@ namespace Corner
                 if (e.Dip != null && now >= e.Dip.From.AddMinutes(-DipLeadMin) && now < e.Dip.From && Settings.Get("DipNudge", 0) != key)
                 {
                     Settings.Set("DipNudge", key);
-                    ShowNudge(DipLine());
+                    ShowNudge(DipLine(), StartNote(true, e.Dip.From));
                 }
 
                 var rises = new[] { e.Peak1, e.Peak2 };
@@ -394,7 +402,7 @@ namespace Corner
                     var z = rises[i]; double k = key * 10 + i + 1;
                     if (z == null || now < z.From.AddMinutes(-RiseLeadMin) || now >= z.From || Settings.Get("RiseNudge", 0) == k) continue;
                     Settings.Set("RiseNudge", k);
-                    ShowNudge(RiseLine());
+                    ShowNudge(RiseLine(), StartNote(false, z.From));
                 }
             }
             catch (Exception ex) { Store.Log(ex); }

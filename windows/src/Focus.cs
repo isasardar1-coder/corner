@@ -69,7 +69,8 @@ namespace Corner
             bool tasksView = tab == 0, rest = Bare;
             bool adding = tasksView && addOpen && !rest, listing = tasksView && allOpen && !rest;
             headerRow.Visibility = rest ? off : on;
-            focusBox.Visibility = on; // (it stays while the cycle is open under it)
+            var nextUp = Upcoming().FirstOrDefault();
+            focusBox.Visibility = AskedId != null && nextUp != null && nextUp.Id == AskedId ? off : on; // (it stays while the cycle is open under it; not while the prompt above it names the same task)
             actionRow.Visibility = rest ? off : on;
             tasksAdd.Visibility = adding ? on : off;
             tasksScroll.Visibility = listing ? on : off;
@@ -80,6 +81,17 @@ namespace Corner
             tasksScroll.Margin = new Thickness(0, 0, 0, listing ? Side : 0); // (collapsed, it must not hold the edge's distance twice)
             LayoutTop(); // the margins of the trays and prompts (Checks.cs)
             DrawActions();
+        }
+
+        /// The task "Ready for the next one?" is asking about, while it asks. The prompt is then the one place that names
+        /// it: the next-task box (FocusLayout) and its row in the list (HideAsked) are hidden until it is answered.
+        string AskedId { get { return alertKind == 2 && alertBox != null && alertBox.Visibility == Visibility.Visible ? alertTaskId : null; } }
+
+        /// Hides the asked task's row in the list and shows the others. The row stays in `rows`, so dragging still counts it.
+        void HideAsked()
+        {
+            string id = AskedId;
+            foreach (var r in rows) r.Wrap.Visibility = id != null && r.Task.Id == id ? Visibility.Collapsed : Visibility.Visible;
         }
 
         // ------------------------------------------------------------ the corner panel at rest
@@ -483,6 +495,7 @@ namespace Corner
             sp.Children.Add(row);
             alertBox.Child = sp;
             alertBox.Visibility = Visibility.Visible;
+            HideAsked(); // "Ready for the next one?" names the task, so its row in the list goes for now
 
             if (full) { if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; FocusLayout(); RepaintTimers(); DrawFocus(); return; }
             if (!shown) { promptOnly = true; ShowPanel(0); }
@@ -501,6 +514,7 @@ namespace Corner
         {
             alertKind = 0; alertTaskId = null;
             alertBox.Visibility = Visibility.Collapsed;
+            HideAsked(); // the row is back in the list
             if (promptOnly && shown && !full && feedbackBox.Visibility != Visibility.Visible) { HidePanel(); return; }
             FocusLayout(); RepaintTimers(); DrawFocus();
         }
@@ -527,7 +541,7 @@ namespace Corner
             if (timerId == t.Id) { StopTimer(); wasNext = true; if (shown) ShowFeedback(Now()); } // the timed task is done: a waiting check-in is asked now
             ResortData(); // by priority: the rest are put in order for the energy you have now
             if (alertTaskId == t.Id) alertKind = 0;
-            if (!wasNext) { if (alertKind == 0) alertBox.Visibility = Visibility.Collapsed; return; }
+            if (!wasNext) { if (alertKind == 0) { alertBox.Visibility = Visibility.Collapsed; FocusLayout(); } return; } // (FocusLayout: the next-task box the prompt had hidden is back)
             var next = Upcoming().FirstOrDefault();
             if (next == null) { ClearAlert(); return; }
             alertKind = 2; alertTaskId = next.Id;

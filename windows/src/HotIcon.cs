@@ -58,13 +58,13 @@ namespace Corner
 
     partial class Shell
     {
-        /// The Full Mode window's icon (what the taskbar shows): the hot-corner picture that stands out on the taskbar, the
-        /// white one on a dark taskbar and the dark one on a light taskbar (TaskbarDark, TrayIcon.cs). Called when Full Mode
+        /// The Full Mode window's icon (what the taskbar shows): the white hot-corner picture, the same one the tray shows
+        /// (TrayIcon.cs), in light mode and in dark mode alike. Called when Full Mode
         /// opens and after every look at the mode (Logo.cs), which would otherwise put the logo there.
         void ApplyFullIcon()
         {
             if (!full) return;
-            try { var want = HotIcon.Image(!TaskbarDark()); if (Icon != want) Icon = want; }
+            try { var want = HotIcon.Image(false); if (Icon != want) Icon = want; } // always the white one, whatever Windows' mode (the user's choice, 2026-11-30)
             catch (Exception ex) { Store.Log(ex); }
         }
     }

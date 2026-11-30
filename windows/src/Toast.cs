@@ -17,11 +17,11 @@ namespace Corner
     partial class Shell
     {
         const double ToastM = 28;   // room round the card for its shadow
-        const int ToastMs = 13000;  // how long it stays; longer while the pointer is on it
+        const int ToastMs = 15000;  // how long it stays (15 seconds, the user's choice, 2026-11-30); longer while the pointer is on it
         Window toast;
 
-        /// Shows the notice: one line, in bold. Click it, or wait, to dismiss.
-        void ShowToast(string line)
+        /// Shows the notice: one line, in bold, and under it an optional quieter sentence. Click it, or wait, to dismiss.
+        void ShowToast(string line, string note = null)
         {
             CloseToast(false);
             if (T.Glass && !IsVisible) GrabBackdrop(); // a fresh picture of what is behind (Glass.cs)
@@ -41,7 +41,11 @@ namespace Corner
 
             var stack = new Grid { Margin = new Thickness(18, 16, 14, 17) };
             stack.ColumnDefinitions.Add(new ColumnDefinition()); stack.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            stack.Children.Add(new TextBlock { Text = line, FontSize = Hd(15.5), FontWeight = FontWeights.SemiBold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, LineHeight = Hd(15.5) * 1.3 });
+            var words = new StackPanel();
+            words.Children.Add(new TextBlock { Text = line, FontSize = Hd(15.5), FontWeight = FontWeights.SemiBold, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, LineHeight = Hd(15.5) * 1.3 });
+            if (!string.IsNullOrEmpty(note)) // the extra sentence, e.g. "Peak starts at 5:15pm."
+                words.Children.Add(new TextBlock { Text = note, FontSize = Hd(13), FontWeight = FontWeights.Medium, Foreground = T.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
+            stack.Children.Add(words);
             var x = new Path { Data = Geometry.Parse("M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5"), Stroke = T.Muted, StrokeThickness = 1.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
                 Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 5, 2, 0) };
             Grid.SetColumn(x, 1); stack.Children.Add(x);
@@ -181,7 +185,7 @@ namespace Corner
             demoRun = true;
             var lines = dip ? DipLines : RiseLines;
             string longest = lines[0]; foreach (var l in lines) if (l.Length > longest.Length) longest = l;
-            ShowToast(longest);
+            ShowToast(longest, StartNote(dip, Now().AddMinutes(dip ? DipLeadMin : RiseLeadMin)));
             After(1200, () =>
             {
                 var win = toast; if (win == null) return;

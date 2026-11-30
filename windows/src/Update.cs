@@ -17,11 +17,18 @@ using System.Windows;
 using System.Windows.Threading;
 using IO = System.IO;
 
+// The version in Corner.exe's file properties (Explorer > Properties > Details), from the one number below.
+[assembly: System.Reflection.AssemblyTitle("Corner")]
+[assembly: System.Reflection.AssemblyProduct("Corner")]
+[assembly: System.Reflection.AssemblyVersion(Corner.Updater.Version)]
+[assembly: System.Reflection.AssemblyFileVersion(Corner.Updater.Version)]
+[assembly: System.Reflection.AssemblyInformationalVersion(Corner.Updater.Version)]
+
 namespace Corner
 {
     static class Updater
     {
-        public const string Version = "1.1.7";                   // this build; the release tag is "v" + this
+        public const string Version = "1.1.8";                 // this build; the release tag is "v" + this
         public const string Repo = "isasardar1-coder/corner";
         public const string ReleasePage = "https://github.com/" + Repo + "/releases/latest"; // what's new
         const string Asset = "Corner-Windows.zip";

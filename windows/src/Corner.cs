@@ -918,6 +918,7 @@ namespace Corner
             var done = DoneToday(); // (Work.cs)
 
             foreach (var t in active) { var r = MakeRow(t); rows.Add(r); list.Children.Add(r.Wrap); }
+            HideAsked(); // the task "Ready for the next one?" is asking about is named there, not here too (Focus.cs)
             if (active.Count == 0)
                 list.Children.Add(new TextBlock
                 {
@@ -1443,7 +1444,7 @@ namespace Corner
         {
             if (mode.StartsWith("onboard")) { DemoOnboard(path, mode.Length > 7 ? mode[7] - '0' : 0); return; } // the welcome window (Onboard.cs)
             if (mode == "rise" || mode == "dip") { DemoToast(path, mode == "dip"); return; } // the energy notice where it would show (Toast.cs)
-            if (mode == "riselive" || mode == "diplive") { ShowNudge(mode == "diplive" ? DipLine() : RiseLine()); After(ToastMs + 1500, () => { tray.Visible = false; Application.Current.Shutdown(); }); return; } // the same, on the real screen
+            if (mode == "riselive" || mode == "diplive") { ShowNudge(mode == "diplive" ? DipLine() : RiseLine(), StartNote(mode == "diplive", Now().AddMinutes(mode == "diplive" ? DipLeadMin : RiseLeadMin))); After(ToastMs + 1500, () => { tray.Visible = false; Application.Current.Shutdown(); }); return; } // the same, on the real screen
             if (!mode.StartsWith("real") || mode == "real")
             {   // "realplan" / "realsplit": the test folder's own tasks, untouched
                 foreach (var s in new[] { "Book flights", "Finish the quarterly report and send it to the whole team friday", "Buy milk", "Call Sam tomorrow 9am", "Water the plants today", "Stretch in 0 min" }) { input.Text = s; AddTask(); }

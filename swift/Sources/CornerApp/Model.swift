@@ -60,7 +60,7 @@ final class AppModel: ObservableObject {
     var debtExtra = 30
     var napFrom = TimeEntryModel("from", waking: true, daytime: true)
     var napTo = TimeEntryModel("to", waking: true, daytime: true)
-    var napJust = "25"
+    var napJust = "25" { didSet { changed() } }
     var napJustBad = false
 
     // ---- morning check-in
@@ -83,10 +83,10 @@ final class AppModel: ObservableObject {
     var doneDay: Date? = nil     // Full Mode's Done card: the earlier day it is showing; nil = today (WorkModel.swift)
     var maxCardH: CGFloat = 600  // the tallest the card may be on this screen (set by the shell)
     var editRoutine: String? = nil
-    var editRoutineText = ""
-    var newRoutineText = ""
+    var editRoutineText = "" { didSet { changed() } } // (redrawn as you type, like `input`: a box bound to a plain var kept showing its old state)
+    var newRoutineText = "" { didSet { changed() } }  // without this the "Add a routine" hint stayed behind the typed words
     var newRoutineEnergy: String? = nil
-    var newRoutineMin = "30"
+    var newRoutineMin = "30" { didSet { changed() } }
     var newRoutineBad = false
 
     // ---- timers and prompts
