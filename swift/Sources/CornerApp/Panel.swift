@@ -595,9 +595,9 @@ final class PanelController: NSObject, NSMenuDelegate {
 
     // ------------------------------------------------------------ notices and the welcome window
 
-    func showToast(_ line: String) {
+    func showToast(_ line: String, note: String? = nil) {
         toast?.close(fade: false)
-        let t = ToastController(model: model, line: line)
+        let t = ToastController(model: model, line: line, note: note)
         toast = t
         t.show(near: self)
     }
@@ -648,7 +648,8 @@ final class PanelController: NSObject, NSMenuDelegate {
             return
         }
         if mode == "rise" || mode == "dip" {
-            showToast(mode == "dip" ? Lines.dipLines[6] : Lines.riseLines[4])
+            showToast(mode == "dip" ? Lines.dipLines[6] : Lines.riseLines[4],
+                      note: AppModel.startNote(dip: mode == "dip", AppModel.now().addingMinutes(mode == "dip" ? AppModel.dipLeadMin : AppModel.riseLeadMin)))
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 if let v = self?.toast?.window.contentView { PanelController.savePNG(v, path) }
                 exit(0)

@@ -18,6 +18,12 @@ macOS 12 or newer). The [README](https://github.com/isasardar1-coder/corner#read
   panel) step aside. They are back as soon as you answer. (On Windows, 1.1.8 already did this for "Ready for the
   next one?".)
 
+### New on the Mac (on Windows since 1.1.8)
+
+- **Peak and dip notices say when.** Under the line there is a second sentence: "Peak starts at 5:15pm." or
+  "Dip starts at 2:15pm.", in the clock you chose (24h or am/pm).
+- **Notices stay for 15 seconds** (it was 13), and longer while the pointer is on them.
+
 ### Fixed on Windows
 
 - **The taskbar icon in Full Mode.** With Corner set to start with Windows, the taskbar showed the file's logo
@@ -25,7 +31,6 @@ macOS 12 or newer). The [README](https://github.com/isasardar1-coder/corner#read
 
 ### From 1.1.8, earlier the same day
 
-- **Windows:** peak and dip notices say when ("Peak starts at 5:15pm."), notices stay for 15 seconds, and
-  `Corner.exe` > Properties > Details shows the version.
+- **Windows:** `Corner.exe` > Properties > Details shows the version.
 - **Mac:** the routine boxes and the nap's minutes box redraw as you type (the pale hint no longer stays behind
   your words).

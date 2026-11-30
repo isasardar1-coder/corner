@@ -1204,6 +1204,12 @@ final class AppModel: ObservableObject {
     static let riseLeadMin: Double = 10
     static let dipLeadMin: Double = 20
 
+    /// "Peak starts at 5:15pm." or "Dip starts at 2:15pm.", in the clock the user chose (24h or am/pm).
+    static func startNote(dip: Bool, _ from: Date) -> String {
+        EnergyDay.use12 = Settings.get("Clock12", EnergyDay.use12 ? 1 : 0) > 0.5
+        return (dip ? "Dip" : "Peak") + " starts at " + EnergyDay.clock(from) + "."
+    }
+
     /// Once a minute while you are at the computer: a card 20 minutes before the dip and 10 before each peak.
     func energyNudges(_ now: Date) {
         let day = SleepLog.today(now)
@@ -1213,7 +1219,7 @@ final class AppModel: ObservableObject {
         guard let e = EnergyModel.build(SleepLog.data.nights, need: Settings.get("SleepNeed", EnergyModel.defaultNeed), day: day, correction: Tuning.active(now)) else { return }
         if let d = e.dip, now >= d.from.addingMinutes(-AppModel.dipLeadMin), now < d.from, Settings.get("DipNudge", 0) != key {
             Settings.set("DipNudge", key)
-            shell?.showToast(Lines.dip())
+            shell?.showToast(Lines.dip(), note: AppModel.startNote(dip: true, d.from))
         }
         let rises = [e.peak1, e.peak2]
         for i in 0..<rises.count {
@@ -1221,7 +1227,7 @@ final class AppModel: ObservableObject {
             let k = key * 10 + Double(i + 1)
             if now < z.from.addingMinutes(-AppModel.riseLeadMin) || now >= z.from || Settings.get("RiseNudge", 0) == k { continue }
             Settings.set("RiseNudge", k)
-            shell?.showToast(Lines.rise())
+            shell?.showToast(Lines.rise(), note: AppModel.startNote(dip: false, z.from))
         }
     }
 

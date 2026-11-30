@@ -6,15 +6,22 @@ import CornerCore
 
 struct ToastCard: View {
     let line: String
+    var note: String? = nil // a quieter sentence under the line: "Peak starts at 5:15pm."
     let onClose: () -> Void
     @ObservedObject private var watch = SkinWatch.shared // drawn again when the skin changes
     var body: some View {
         let m = M(slim: true)
         HStack(alignment: .top, spacing: 0) {
-            Text(line).font(Fonts.ui(m.z(15.5), true)).foregroundColor(T.text)
-                .lineSpacing(m.z(15.5) * 0.3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(line).font(Fonts.ui(m.z(15.5), true)).foregroundColor(T.text)
+                    .lineSpacing(m.z(15.5) * 0.3)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let n = note, !n.isEmpty {
+                    Text(n).font(Fonts.ui(m.z(13), false)).foregroundColor(T.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Glyph(d: Icons.cross, color: T.muted, th: 1.4, w: 10, h: 10).padding(.leading, 12).padding(.top, 5).padding(.trailing, 2)
         }
         .padding(.leading, 18).padding(.trailing, 14).padding(.top, 16).padding(.bottom, 17)
@@ -28,27 +35,29 @@ struct ToastCard: View {
 
 final class ToastController {
     static let margin: CGFloat = 28
-    static let stayMs = 13.0
+    static let stayMs = 15.0 // seconds it stays; longer while the pointer is on it
     let model: AppModel
     let line: String
+    let note: String?
     var window: NSPanel!
     var closed = false
 
-    init(model: AppModel, line: String) {
+    init(model: AppModel, line: String, note: String? = nil) {
         self.model = model
         self.line = line
+        self.note = note
     }
 
     func show(near shell: PanelController) {
         let z = CGFloat(model.scale)
-        let card = ToastCard(line: line) { [weak self] in self?.close(fade: true) }
+        let card = ToastCard(line: line, note: note) { [weak self] in self?.close(fade: true) }
             .scaleEffect(z, anchor: .topLeading)
         let host = NSHostingView(rootView: AnyView(ZStack(alignment: .topLeading) {
             if model.demoRun { T.backdrop }
             card.padding(ToastController.margin)
         }))
         // measure at scale 1, then size the window to the scaled card
-        let probe = NSHostingView(rootView: ToastCard(line: line, onClose: {}))
+        let probe = NSHostingView(rootView: ToastCard(line: line, note: note, onClose: {}))
         let size1 = probe.fittingSize
         let cw = size1.width * z, ch = size1.height * z
         let ww = cw + 2 * ToastController.margin, wh = ch + 2 * ToastController.margin
