@@ -1,6 +1,6 @@
 // Corner - the logo as two pictures, a light one and a dark one, for the places that show it while the app runs:
 // the tray, the taskbar in Full Mode and the start-up animation (Launch.cs). The light one shows while Windows is in
-// light mode and the dark one while it is in dark mode. The file icon of Corner.exe (src\corner.ico) is the light one.
+// light mode and the dark one while it is in dark mode. The file icon of Corner.exe (src\corner.ico) is the white hot-corner picture (HotIcon.cs).
 // Both are 160 px, trimmed to the mark, and made by design\logo-sunburst\logo_two.py; do not edit the text by hand.
 using System;
 using System.IO;

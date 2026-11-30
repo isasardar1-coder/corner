@@ -31,6 +31,7 @@ let package = Package(
                 .copy("Resources/Gilroy-SemiBoldItalic.ttf"),
                 .copy("Resources/ping.wav"),
                 .copy("Resources/logo.png"),
+                .copy("Resources/hotcorner.png"),
             ]
         ),
     ],

@@ -1,5 +1,5 @@
 // Corner for macOS - the menu-bar icon (a template image: the hot-corner picture, a screen with a mark in its chosen
-// corner, drawn black so macOS can colour it for the menu bar) and the app icon (the sunburst logo, drawn once by
+// corner, drawn black so macOS can colour it for the menu bar) and the app icon (the same picture in white, drawn once by
 // package.sh with `Corner --icon <png>`).
 //
 // On Windows both are pictures, not paths: Logo.cs and HotIcon.cs hold PNGs. The app icon here is that same logo
@@ -70,7 +70,8 @@ enum Icon {
         return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
     }
 
-    /// The app icon at 1024 x 1024: the sunburst logo (Resources/logo.png) in the 824 x 824 tile area, clear outside it.
+    /// The app icon at 1024 x 1024: the white hot-corner picture (Resources/hotcorner.png, the picture Corner.exe has as
+    /// its file icon on Windows) in the 824 x 824 tile area, clear outside it. Until 1.1.9 it was the sunburst logo.
     static func writeAppIcon(_ path: String) {
         let size = 1024
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4,
@@ -81,7 +82,7 @@ enum Icon {
         let s = CGFloat(size)
         NSColor.clear.setFill()
         NSRect(x: 0, y: 0, width: s, height: s).fill()
-        if let url = Resources.url("logo", "png"), let logo = NSImage(contentsOf: url) {
+        if let url = Resources.url("hotcorner", "png") ?? Resources.url("logo", "png"), let logo = NSImage(contentsOf: url) {
             ctx.imageInterpolation = .high
             logo.draw(in: NSRect(x: 100, y: 100, width: 824, height: 824), from: NSRect.zero, operation: .sourceOver, fraction: 1)
         }

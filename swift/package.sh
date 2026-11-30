@@ -12,7 +12,7 @@ rm -rf out
 APP=out/Corner.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/Corner" "$APP/Contents/MacOS/Corner"
-cp Sources/CornerApp/Resources/*.ttf Sources/CornerApp/Resources/ping.wav Sources/CornerApp/Resources/logo.png "$APP/Contents/Resources/"
+cp Sources/CornerApp/Resources/*.ttf Sources/CornerApp/Resources/ping.wav Sources/CornerApp/Resources/logo.png Sources/CornerApp/Resources/hotcorner.png "$APP/Contents/Resources/"
 
 # the icon: drawn by the app itself, then cut into an .icns
 ICON=out/icon
@@ -23,7 +23,8 @@ for s in 16 32 128 256 512; do
   sips -z $((s * 2)) $((s * 2)) "$ICON.png" --out "$ICON.iconset/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICON.iconset" -o "$APP/Contents/Resources/Corner.icns"
-rm -rf "$ICON.iconset" "$ICON.png"
+rm -rf "$ICON.iconset"
+mv "$ICON.png" out/demo-appicon.png # kept with the test renders, to look at
 
 VERSION="${CORNER_VERSION:-1.0}"
 cat > "$APP/Contents/Info.plist" <<EOF
