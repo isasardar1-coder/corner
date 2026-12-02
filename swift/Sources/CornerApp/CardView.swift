@@ -509,7 +509,7 @@ struct AddPill: View {
             Glyph(d: Icons.plus, color: T.muted, th: 1.5, w: 14, h: 14)
                 .padding(.leading, m.padX - 2)
                 .padding(.trailing, m.sp(9, 7))
-            HintField(hint: "Add a task  ·  try “gym tomorrow 7am”", text: Binding(get: { model.input }, set: { model.input = $0 }),
+            HintField(hint: AppModel.priorityMode ? "Add a task  ·  try “report 45m”" : "Add a task  ·  try “gym tomorrow 7am”", text: Binding(get: { model.input }, set: { model.input = $0 }),
                       size: 13.5, focus: $focused,
                       onSubmit: { model.addTask(); focused = true },
                       onEscape: {

@@ -8,7 +8,9 @@ public enum TaskTags {
     static let energyRx = Rx(#"(?:^|\s)!(high|medium|med|low|deep|light|h|m|l)(?=\s|$)"#, ignoreCase: true)
     static let kindRx = Rx(#"(?:^|\s)!(physical|phys|mental)(?=\s|$)"#, ignoreCase: true)
     // "45m", "20min", "2h" as a word of its own; not after "in" ("in 20m" is still a reminder time)
-    static let lenRx = Rx(#"(?<!\bin)(?:^|\s)(\d{1,3})(m|min|mins|h|hr|hrs)(?=\s|$)"#, ignoreCase: true)
+    // (also "1.5h", and the unit as the next word when it is spelt out: "45 min", "2 hours"; not "45 m", which is
+    // too likely to be something else)
+    static let lenRx = Rx(#"(?<!\bin)(?:^|\s)(\d{1,3}(?:\.\d)?)(?:(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)|\s(min|mins|minute|minutes|hr|hrs|hour|hours))(?=\s|$)"#, ignoreCase: true)
     static let spaceRx = Rx(#"\s+"#)
 
     /// "high" / "medium" / "low" / nil. Also understands the short forms and the older deep/light.
@@ -43,8 +45,10 @@ public enum TaskTags {
             s = kindRx.replaceAll(s, " ")
         }
         if let m = lenRx.match(s) {
-            let n = Int(m.group(1)) ?? 0
-            mins = m.group(2).lowercased().hasPrefix("h") ? n * 60 : n
+            let n: Double = Double(m.group(1)) ?? 0
+            let unit: String = m.has(2) ? m.group(2) : m.group(3)
+            let asMinutes: Double = unit.lowercased().hasPrefix("h") ? n * 60 : n
+            mins = Int(asMinutes.rounded(.toNearestOrEven)) // (as C#'s Math.Round)
             if mins < 1 || mins > 600 { mins = 0 } else { s = lenRx.replaceFirst(s, " ") }
         }
         s = spaceRx.replaceAll(s, " ").trimmed

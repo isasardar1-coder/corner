@@ -119,6 +119,25 @@ namespace Corner
             return s;
         }
 
+        /// When a task's last timed stretch ended; null when it was never timed.
+        public static DateTime? LastEnd(IEnumerable<WorkRow> rows, string id)
+        {
+            DateTime? last = null;
+            foreach (var r in rows ?? new WorkRow[0])
+                if (r.Id == id && r.End > r.Start && (last == null || r.End > last.Value)) last = r.End;
+            return last;
+        }
+
+        /// The day a task's work is closed for (Shell.CloseDaysWork): the day it was last worked on, once that day is
+        /// over (a day runs to 04:00, as everywhere). Null while that day is still today, and for a task never timed.
+        public static DateTime? ClosedDay(IEnumerable<WorkRow> rows, string id, DateTime today)
+        {
+            var end = LastEnd(rows, id);
+            if (end == null) return null;
+            var day = SleepLog.Today(end.Value);
+            return day < today.Date ? day : (DateTime?)null;
+        }
+
         /// A length of work in words: "under 1m", "45m", "1h", "1h 05m".
         public static string Dur(double minutes)
         {
@@ -457,6 +476,32 @@ namespace Corner
             WorkLog.Add(r);
         }
 
+        /// A day's work on a task ends with the day (04:00, as everywhere). An open task that was worked on, paused and
+        /// not picked up again before the day ended is logged as done for that day, with the time worked (done.csv, so
+        /// it shows under Done for that day), and stays in the list as an open task with its stopwatch back at nothing:
+        /// working on it the next day starts from zero. The task being timed right now is left alone. (The user's
+        /// choice, 2026-12-02.) Called every ten seconds, from LogDays (Stats.cs), before the day is summed up.
+        void CloseDaysWork()
+        {
+            if (data == null) return;
+            var today = SleepLog.Today(Now()); bool any = false, prompt = false;
+            foreach (var t in data.Tasks)
+            {
+                if (t.Done || t.Worked <= 0 || workId == t.Id) continue;
+                var day = WorkLog.ClosedDay(WorkLog.Rows, t.Id, today);
+                if (day == null) continue;
+                TaskLog.Done(t, WorkLog.LastEnd(WorkLog.Rows, t.Id).Value, day.Value, t.Worked / 60, "");
+                t.Worked = 0; timerSecs.Remove(t.Id);
+                if (timerId == t.Id) { timerId = null; timerRunning = false; timerLeft = 0; } // no longer the task in hand, paused
+                if (alertTaskId == t.Id && alertKind == 1) prompt = true; // a "Time's up" left unanswered overnight
+                any = true;
+            }
+            if (!any) return;
+            Save();
+            if (prompt) ClearAlert();
+            if (shown) { Rebuild(); RepaintTimers(); DrawFocus(); }
+        }
+
         /// The PC locked or went to sleep, or sat untouched for ten minutes: the task being worked on is paused, and the
         /// stretch ends when you left, not when Corner noticed.
         void AutoPause(DateTime end)
@@ -713,6 +758,7 @@ namespace Corner
             if (alertKind != 0) ClearAlert();
             Settings.Set("PlanBy", v);
             proposal = null; orderProposal = null; rankWhy.Clear();
+            if (inputHint != null) inputHint.Text = AddHint;
             Rebuild(); DrawFocus();
             if (energy != null && (tab == 1 || full)) DrawEnergy();
         }

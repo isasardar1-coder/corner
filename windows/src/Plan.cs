@@ -23,7 +23,9 @@ namespace Corner
         static readonly Regex EnergyRx = new Regex(@"(?:^|\s)!(high|medium|med|low|deep|light|h|m|l)(?=\s|$)", Opt);
         static readonly Regex KindRx = new Regex(@"(?:^|\s)!(physical|phys|mental)(?=\s|$)", Opt);
         // "45m", "20min", "2h" as a word of its own; not after "in" ("in 20m" is still a reminder time)
-        static readonly Regex LenRx = new Regex(@"(?<!\bin)(?:^|\s)(\d{1,3})(m|min|mins|h|hr|hrs)(?=\s|$)", Opt);
+        // (also "1.5h", and the unit as the next word when it is spelt out: "45 min", "2 hours"; not "45 m", which is
+        // too likely to be something else)
+        static readonly Regex LenRx = new Regex(@"(?<!\bin)(?:^|\s)(\d{1,3}(?:\.\d)?)(?:(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)|\s(min|mins|minute|minutes|hr|hrs|hour|hours))(?=\s|$)", Opt);
 
         /// "high" / "medium" / "low" / null. Also understands the short forms and the older deep/light.
         public static string Level(string s)
@@ -58,8 +60,9 @@ namespace Corner
             m = LenRx.Match(s);
             if (m.Success)
             {
-                int n = int.Parse(m.Groups[1].Value);
-                mins = char.ToLowerInvariant(m.Groups[2].Value[0]) == 'h' ? n * 60 : n;
+                double n = double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                string unit = m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
+                mins = (int)Math.Round(char.ToLowerInvariant(unit[0]) == 'h' ? n * 60 : n);
                 if (mins < 1 || mins > 600) mins = 0; else s = LenRx.Replace(s, " ", 1);
             }
             s = Regex.Replace(s, @"\s+", " ").Trim();

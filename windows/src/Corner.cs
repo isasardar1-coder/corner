@@ -815,7 +815,7 @@ namespace Corner
             addPlus = Glyph("M7,2.5 V11.5 M2.5,7 H11.5", T.Muted, 1.5, 14, 14);
             addPlus.HorizontalAlignment = HorizontalAlignment.Left;
             ag.Children.Add(addPlus);
-            inputHint = new TextBlock { Text = "Add a task  ·  try “gym tomorrow 7am”", FontSize = Z(13), Foreground = T.Faint, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 8, 1), IsHitTestVisible = false, TextTrimming = TextTrimming.CharacterEllipsis };
+            inputHint = new TextBlock { Text = AddHint, FontSize = Z(13), Foreground = T.Faint, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 8, 1), IsHitTestVisible = false, TextTrimming = TextTrimming.CharacterEllipsis };
             Grid.SetColumn(inputHint, 1); Grid.SetColumnSpan(inputHint, 2); ag.Children.Add(inputHint);
             input = Box(13.5);
             Grid.SetColumn(input, 1); ag.Children.Add(input);
@@ -1175,6 +1175,10 @@ namespace Corner
         }
 
         // ------------------------------------------------------------ add / edit
+
+        /// The pale words in the empty Add box. By priority a task's length matters more than its time: the stopwatch
+        /// turns red once the task has taken longer than that (Focus.cs TimerPill), so the example shows a length.
+        static string AddHint { get { return PriorityMode ? "Add a task  ·  try “report 45m”" : "Add a task  ·  try “gym tomorrow 7am”"; } }
 
         void AddTask()
         {

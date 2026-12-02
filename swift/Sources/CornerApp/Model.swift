@@ -861,8 +861,33 @@ final class AppModel: ObservableObject {
 
     func logUndone(_ t: TaskItem) { TaskLog.undone(t.id, day: SleepLog.today(AppModel.now())) }
 
+    /// A day's work on a task ends with the day (04:00, as everywhere). An open task that was worked on, paused and
+    /// not picked up again before the day ended is logged as done for that day, with the time worked (done.csv, so
+    /// it shows under Done for that day), and stays in the list as an open task with its stopwatch back at nothing:
+    /// working on it the next day starts from zero. The task being timed right now is left alone. Port of
+    /// CloseDaysWork (Work.cs). Called every ten seconds, from logDays, before the day is summed up.
+    func closeDaysWork() {
+        let today: Date = SleepLog.today(AppModel.now())
+        var any = false
+        var prompt = false
+        for t in data.tasks {
+            if t.done || t.worked <= 0 || workId == t.id { continue }
+            guard let day = WorkLog.closedDay(WorkLog.rows, t.id, today), let end = WorkLog.lastEnd(WorkLog.rows, t.id) else { continue }
+            TaskLog.done(t, at: end, day: day, timerMinutes: t.worked / 60, zone: "")
+            t.worked = 0
+            timerSecs[t.id] = nil
+            if timerId == t.id { timerId = nil; timerRunning = false; timerLeft = 0 } // no longer the task in hand, paused
+            if alertTaskId == t.id && alertKind == 1 { prompt = true } // a "Time's up" left unanswered overnight
+            any = true
+        }
+        if !any { return }
+        save()
+        if prompt { clearAlert() } else { changed(); shell?.contentChanged() }
+    }
+
     /// When a new day starts, writes the day before to days.csv.
     func logDays() {
+        closeDaysWork() // work paused and left on an earlier day: done for that day, before that day is summed up
         let today = SleepLog.today(AppModel.now())
         let key = Double(today.year * 10000 + today.month * 100 + today.day)
         let seen = Settings.get("StatsDay", 0)

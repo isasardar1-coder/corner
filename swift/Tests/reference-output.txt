@@ -208,6 +208,10 @@
   PASS  a stretch across midnight ends the next day
   PASS  a done task's work today: 20 + 25 + 10 min, 09:00 to 02:10 (the small hours count; an earlier day and an empty row do not)
   PASS  a task never timed today has no span
+  PASS  work paused and left: not closed while its day lasts (worked until 02:10 that night), closed for that day the day after   [2026-11-22T02:10:00]
+  PASS  work left for days is closed for the day it was done on; a task never timed is never closed
+  PASS  a task's length as typed: 45m, 45 min, 45 minutes, 2h, 2 hours, 1.5h; the rest is the title   [45|Report 90|Report]
+  PASS  not a length: "in 20 min" (a reminder), "5 m", a bare number   [0|Call Sam in 20 min 0|Run 5 m]
   PASS  lengths in words: under 1m, 45m, 1h, 1h 05m   [1h 05m]
   PASS  history: the days with a tick or timed work, oldest first (3 days ago, work 2 days ago, today)   [11-18 11-19 11-21]
   PASS  history: a day's finished tasks, latest first, a tick at 01:30 that night before the rest; each with its work that day   [late a b]

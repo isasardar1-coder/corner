@@ -1,4 +1,4 @@
-﻿// Updates: Corner looks for a newer release on GitHub a minute after it starts and then every six hours. When there
+// Updates: Corner looks for a newer release on GitHub a minute after it starts and then every six hours. When there
 // is one it downloads Corner-Windows.zip, takes Corner.exe out of it, puts it in place of the running one (Windows
 // lets a running exe be renamed, so the old one becomes Corner.old.exe), and restarts as soon as the panel is closed
 // and no timer is running. Your notes (tasks.json and the rest), ping.wav and the fonts are never touched.
@@ -28,7 +28,7 @@ namespace Corner
 {
     static class Updater
     {
-        public const string Version = "1.1.10";                 // this build; the release tag is "v" + this
+        public const string Version = "1.1.11";                 // this build; the release tag is "v" + this
         public const string Repo = "isasardar1-coder/corner";
         public const string ReleasePage = "https://github.com/" + Repo + "/releases/latest"; // what's new
         const string Asset = "Corner-Windows.zip";

@@ -568,6 +568,16 @@ namespace CornerTests
             Check("a done task's work today: 20 + 25 + 10 min, 09:00 to 02:10 (the small hours count; an earlier day and an empty row do not)",
                 dnSpan != null && Math.Abs(dnSpan.Minutes - 55) < 0.01 && dnSpan.From == day.AddHours(9) && dnSpan.To == day.AddHours(26).AddMinutes(10));
             Check("a task never timed today has no span", WorkLog.SpanOf(dnRows, "c", day) == null && WorkLog.SpanOf(dnRows, "b", day.AddDays(1)) == null);
+            Check("work paused and left: not closed while its day lasts (worked until 02:10 that night), closed for that day the day after",
+                WorkLog.ClosedDay(dnRows, "a", day) == null && WorkLog.ClosedDay(dnRows, "a", day.AddDays(1)) == day, WorkLog.LastEnd(dnRows, "a").Value.ToString("s"));
+            Check("work left for days is closed for the day it was done on; a task never timed is never closed",
+                WorkLog.ClosedDay(dnRows, "b", day.AddDays(3)) == day && WorkLog.ClosedDay(dnRows, "c", day.AddDays(3)) == null && WorkLog.LastEnd(dnRows, "c") == null);
+            Func<string, string> lenOf = s => { string le; int lm; string lr = TaskTags.Extract(s, out le, out lm); return lm + "|" + lr; };
+            Check("a task's length as typed: 45m, 45 min, 45 minutes, 2h, 2 hours, 1.5h; the rest is the title",
+                lenOf("Report 45m") == "45|Report" && lenOf("Report 45 min") == "45|Report" && lenOf("Report 45 minutes") == "45|Report" && lenOf("Report 2h") == "120|Report" && lenOf("Report 2 hours") == "120|Report" && lenOf("Report 1.5h") == "90|Report",
+                lenOf("Report 45 min") + " " + lenOf("Report 1.5h"));
+            Check("not a length: \"in 20 min\" (a reminder), \"5 m\", a bare number",
+                lenOf("Call Sam in 20 min") == "0|Call Sam in 20 min" && lenOf("Run 5 m") == "0|Run 5 m" && lenOf("Chapter 12") == "0|Chapter 12", lenOf("Call Sam in 20 min") + " " + lenOf("Run 5 m"));
             Check("lengths in words: under 1m, 45m, 1h, 1h 05m", WorkLog.Dur(0.3) == "under 1m" && WorkLog.Dur(44.6) == "45m" && WorkLog.Dur(60) == "1h" && WorkLog.Dur(65) == "1h 05m", WorkLog.Dur(65));
 
             // the days before today (History)

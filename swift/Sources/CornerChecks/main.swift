@@ -932,6 +932,21 @@ enum Program {
         check("a done task's work today: 20 + 25 + 10 min, 09:00 to 02:10 (the small hours count; an earlier day and an empty row do not)", dnOk)
         let dnNone: Bool = WorkLog.spanOf(dnRows, "c", day) == nil && WorkLog.spanOf(dnRows, "b", day.addingDays(1)) == nil
         check("a task never timed today has no span", dnNone)
+        let cdLast: Date = WorkLog.lastEnd(dnRows, "a") ?? day
+        let cdOpen: Bool = WorkLog.closedDay(dnRows, "a", day) == nil && WorkLog.closedDay(dnRows, "a", day.addingDays(1)) == day
+        check("work paused and left: not closed while its day lasts (worked until 02:10 that night), closed for that day the day after", cdOpen,
+              CornerTime.formatDay(cdLast) + "T" + CornerTime.clock24(cdLast) + ":00")
+        let cdLater: Bool = WorkLog.closedDay(dnRows, "b", day.addingDays(3)) == day && WorkLog.closedDay(dnRows, "c", day.addingDays(3)) == nil && WorkLog.lastEnd(dnRows, "c") == nil
+        check("work left for days is closed for the day it was done on; a task never timed is never closed", cdLater)
+        func lenOf(_ s: String) -> String {
+            let x = TaskTags.extract(s)
+            return String(x.minutes) + "|" + x.text
+        }
+        let lnOk: Bool = lenOf("Report 45m") == "45|Report" && lenOf("Report 45 min") == "45|Report" && lenOf("Report 45 minutes") == "45|Report"
+            && lenOf("Report 2h") == "120|Report" && lenOf("Report 2 hours") == "120|Report" && lenOf("Report 1.5h") == "90|Report"
+        check("a task's length as typed: 45m, 45 min, 45 minutes, 2h, 2 hours, 1.5h; the rest is the title", lnOk, lenOf("Report 45 min") + " " + lenOf("Report 1.5h"))
+        let lnNot: Bool = lenOf("Call Sam in 20 min") == "0|Call Sam in 20 min" && lenOf("Run 5 m") == "0|Run 5 m" && lenOf("Chapter 12") == "0|Chapter 12"
+        check("not a length: \"in 20 min\" (a reminder), \"5 m\", a bare number", lnNot, lenOf("Call Sam in 20 min") + " " + lenOf("Run 5 m"))
         let dnDur: Bool = WorkLog.dur(0.3) == "under 1m" && WorkLog.dur(44.6) == "45m" && WorkLog.dur(60) == "1h" && WorkLog.dur(65) == "1h 05m"
         check("lengths in words: under 1m, 45m, 1h, 1h 05m", dnDur, WorkLog.dur(65))
 

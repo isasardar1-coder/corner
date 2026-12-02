@@ -1,4 +1,4 @@
-## Corner 1.1.10
+## Corner 1.1.11
 
 Downloads: **Corner-Windows.zip** (Windows 10 and 11) and **Corner-Mac-Swift.zip** (Mac, Apple Silicon and Intel,
 macOS 12 or newer). The [README](https://github.com/isasardar1-coder/corner#readme) says how to open them the first time.
@@ -13,16 +13,12 @@ macOS 12 or newer). The [README](https://github.com/isasardar1-coder/corner#read
 
 ### New on Windows and on the Mac
 
-- **One icon.** Corner's own icon is now the white hot-corner picture, the one the tray and the taskbar already
-  showed: `Corner.exe` and its shortcuts on Windows, Corner.app in Finder and Applications on the Mac. The
-  person-and-wave mark stays inside the app. (Windows or Finder may show the old icon for a while; it changes after
-  signing out and in.)
-
-### From 1.1.8 and 1.1.9, earlier the same day
-
-- **A prompt names its task once.** While "Time's up" or "Ready for the next one?" is asking about a task, the
-  next-task box under it and the task's row in the list step aside until you answer.
-- **Peak and dip notices say when** ("Peak starts at 5:15pm.") and stay for 15 seconds.
-- **Windows:** the taskbar shows the same white picture as the tray in Full Mode, and `Corner.exe` > Properties >
-  Details shows the version.
-- **Mac:** the routine boxes and the nap's minutes box redraw as you type.
+- **A day's work ends with the day.** A task you worked on, paused and did not pick up again before the day ended
+  (4am, as everywhere in Corner) is logged under Done for that day, with the time you worked on it. The task itself
+  stays in your list until you click its circle, and its stopwatch starts again from zero. A task whose timer is
+  running at 4am is left alone. The first time this runs, a task carrying time from several earlier days has all
+  of it logged against the last day you worked on it.
+- **A task's length, typed more freely.** As well as `45m` and `2h`, the Add box and a task's title now take
+  `45 min`, `45 minutes`, `2 hours` and `1.5h`. By priority the stopwatch turns red once a task has taken longer than
+  its length (30 minutes when none is given), as before.
+- **A hint that shows it.** By priority the empty Add box reads: try "report 45m".

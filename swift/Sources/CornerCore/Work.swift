@@ -182,6 +182,24 @@ public enum WorkLog {
         return s
     }
 
+    /// When a task's last timed stretch ended; nil when it was never timed.
+    public static func lastEnd(_ rows: [WorkRow]?, _ id: String) -> Date? {
+        var last: Date? = nil
+        for r in rows ?? [] {
+            if r.id != id || r.end <= r.start { continue }
+            if let have = last { if r.end > have { last = r.end } } else { last = r.end }
+        }
+        return last
+    }
+
+    /// The day a task's work is closed for (AppModel.closeDaysWork): the day it was last worked on, once that day is
+    /// over (a day runs to 04:00, as everywhere). Nil while that day is still today, and for a task never timed.
+    public static func closedDay(_ rows: [WorkRow]?, _ id: String, _ today: Date) -> Date? {
+        guard let end = lastEnd(rows, id) else { return nil }
+        let day: Date = SleepLog.today(end)
+        return day < today.dateOnly ? day : nil
+    }
+
     /// A length of work in words: "under 1m", "45m", "1h", "1h 05m".
     public static func dur(_ minutes: Double) -> String {
         let m: Int = Int(NetFormat.round(minutes))

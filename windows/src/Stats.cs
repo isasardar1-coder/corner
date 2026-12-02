@@ -224,6 +224,7 @@ namespace Corner
         {
             try
             {
+                CloseDaysWork(); // work paused and left on an earlier day: done for that day, before that day is summed up (Work.cs)
                 var today = SleepLog.Today(Now());
                 double key = today.Year * 10000 + today.Month * 100 + today.Day, seen = Settings.Get("StatsDay", 0);
                 if (seen == key) return;
