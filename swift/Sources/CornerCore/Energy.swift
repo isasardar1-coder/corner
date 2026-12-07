@@ -7,6 +7,26 @@ import Foundation
 /// Two-process model of alertness (Borbely): sleep pressure S that builds while awake and
 /// clears during sleep, plus a circadian rhythm C with a 24 h and a 12 h component.
 /// The 12 h component is what produces the post-lunch dip. Everything tunable is here.
+/// Shapes a clock time as it is typed, so "1245" shows as "12:45" without the colon being typed. Port of ClockText (Energy.cs).
+public enum ClockText {
+    /// Keeps digits and ":" only, and puts the colon in once enough digits are there: three digits give "9:30",
+    /// four give "12:45". `auto` says the colon in the box is ours and may be moved as more is typed; it carries
+    /// between calls. It goes off when a colon is typed or part of the text is deleted, and comes back when the box
+    /// is empty, everything in it was typed over at once, or a digit is typed once no colon is left.
+    public static func shape(_ raw: String, _ added: String, _ removed: Int, _ auto: inout Bool) -> String {
+        let keep: (String) -> String = { String($0.filter { $0.isNumber || $0 == ":" }) }
+        let clean = keep(raw), typed = keep(added)
+        if clean.isEmpty { auto = true; return clean }
+        if removed > 0 && clean == typed { auto = true }
+        else if removed > 0 || typed.contains(":") { auto = false }
+        if !typed.isEmpty && !clean.contains(":") { auto = true }
+        if typed.isEmpty || !auto { return clean }
+        let digits = clean.replacingOccurrences(of: ":", with: "")
+        if digits.count < 3 || digits.count > 4 { return clean }
+        return String(digits.prefix(digits.count - 2)) + ":" + String(digits.suffix(2))
+    }
+}
+
 public enum EnergyModel {
     // --- sleep need and debt
     public static let defaultNeed: Double = 8.0      // hours of sleep needed per night (overridden by "SleepNeed" in settings.json)

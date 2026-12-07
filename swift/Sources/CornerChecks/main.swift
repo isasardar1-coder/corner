@@ -887,6 +887,16 @@ enum Program {
             for x in sl.nights { x.assumed = true }
             check("assumed nights (skipped mornings) are not used", NeedEstimate.build(sl.nights, sl.checks, late23).days == 0)
         }
+        // when the morning card offers the figure (NeedEstimate.shouldOffer)
+        let noToday = day.dateOnly
+        let nd = NeedEstimate.dayNumber(noToday)
+        check("evidence line names the days and the figure", clear.ready && NeedEstimate.evidence(clear).contains(String(clear.days) + " days") && NeedEstimate.evidence(clear).contains("or more") && clear.fresher > 0, NeedEstimate.evidence(clear))
+        check("offered when 15 min or more from the setting, never turned down", NeedEstimate.shouldOffer(clear, clear.need - 0.25, 0, 0, noToday))
+        check("not offered when within 15 min of the setting", !NeedEstimate.shouldOffer(clear, clear.need - 0.1, 0, 0, noToday))
+        check("not offered when not ready", !NeedEstimate.shouldOffer(few, 7, 0, 0, noToday))
+        check("turned down 14 days ago, same figure: offered again", NeedEstimate.shouldOffer(clear, clear.need + 1, clear.need, nd - 14, noToday))
+        check("turned down 5 days ago, figure moved 15 min: offered again", NeedEstimate.shouldOffer(clear, clear.need + 1, clear.need - 0.25, nd - 5, noToday))
+        check("turned down 5 days ago, figure the same: not offered (setting far off)", !NeedEstimate.shouldOffer(clear, clear.need + 1, clear.need, nd - 5, noToday))
         let mine2 = NeedEstimate.build(realNights, Feedback.read(), Date())
         print("  your own data: " + mine2.note)
 
@@ -1114,6 +1124,29 @@ enum Program {
         let up = UpdateInfo.parseRelease(upJson)
         check("update: reads the tag and the Mac zip from a release", up?.tag == "v1.2.0" && up?.zip == "https://x/v1.2.0/Corner-Mac-Swift.zip")
         check("update: a release without the Mac zip is skipped", UpdateInfo.parseRelease("{\"tag_name\": \"v2.0.0\", \"assets\": []}") == nil)
+
+        // the colon put into sleep and wake times as the digits are typed (ClockText, Energy.swift)
+        let ctType: (String) -> String = { keys in
+            var box = ""
+            var auto = true
+            for k in keys {
+                if k == "<" { if !box.isEmpty { box = ClockText.shape(String(box.dropLast()), "", 1, &auto) } }
+                else { box = ClockText.shape(box + String(k), String(k), 0, &auto) }
+            }
+            return box
+        }
+        check("typing 1245 shows 12:45", ctType("1245") == "12:45", ctType("1245"))
+        check("typing 930 shows 9:30", ctType("930") == "9:30", ctType("930"))
+        check("typing 12 stays 12, typing 6 stays 6", ctType("12") == "12" && ctType("6") == "6")
+        check("typing 12:45 with the colon gives 12:45, not 1:245", ctType("12:45") == "12:45", ctType("12:45"))
+        check("backspacing 12:45 is not fought over", ctType("1245<") == "12:4" && ctType("1245<<") == "12:" && ctType("1245<<<") == "12", ctType("1245<") + " / " + ctType("1245<<") + " / " + ctType("1245<<<"))
+        check("backspacing past the colon and typing again puts it back (1245, back 3, then 45 -> 12:45)", ctType("1245<<<45") == "12:45", ctType("1245<<<45"))
+        check("fixing the last digit: 12:45, back 1, 6 -> 12:46", ctType("1245<6") == "12:46", ctType("1245<6"))
+        check("after clearing, the colon comes back", ctType("1245<<<<<630") == "6:30", ctType("1245<<<<<630"))
+        check("letters are dropped", ctType("12a45") == "12:45", ctType("12a45"))
+        var ctAuto = true
+        check("pasting 1245 over a selection shows 12:45", ClockText.shape("1245", "1245", 4, &ctAuto) == "12:45")
+        check("a length set by clicking steps 0 -> 15 -> 30 -> ... -> 90 -> none", TaskTags.nextLen(0) == 15 && TaskTags.nextLen(15) == 30 && TaskTags.nextLen(90) == 0 && TaskTags.nextLen(20) == 30)
 
         print(fails == 0 ? "ALL PASS" : String(fails) + " FAILED")
     }

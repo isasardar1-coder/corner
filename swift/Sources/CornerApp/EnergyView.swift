@@ -16,6 +16,7 @@ struct EnergyView: View {
         VStack(alignment: .leading, spacing: m.gapY) {
             if let e = model.energy {
                 CurveTray(e: e)
+                if !model.full { NeedHintCard(e: e) } // Full Mode has it in its stats section (Sections.swift)
             } else {
                 CardBox(surface: .tray) {
                     Text("Enter last night's sleep to see today's curve.")
@@ -556,7 +557,9 @@ struct Stat: View {
     }
 }
 
-/// The sleep need the check-ins point to, offered once it differs from the setting by 15 minutes or more.
+/// The sleep need the check-ins point to (Need.swift), offered as one calm card once this morning's sleep and wake
+/// times are entered and the figure is 15 minutes or more from the setting. "Use this" changes the setting; "Keep mine"
+/// puts it away for two weeks, unless the estimate moves 15 minutes or more. Port of DrawNeedHint (UiEnergy.cs).
 struct NeedHintCard: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.m) var m
@@ -564,33 +567,32 @@ struct NeedHintCard: View {
 
     var body: some View {
         let cur = e.need
-        if let h = model.needHint, h.ready, abs(h.need - cur) >= 0.249, abs(Settings.get("NeedDeclined", 0) - h.need) >= 0.249 {
+        let today = SleepLog.today(AppModel.now())
+        let entered = SleepLog.forDay(today).map { !$0.assumed } ?? false
+        if entered, let h = model.needHint,
+           NeedEstimate.shouldOffer(h, cur, Settings.get("NeedDeclined", 0), Settings.get("NeedDeclinedOn", 0), today) {
             let d = AppModel.durShort
-            let text = message(h, cur)
             CardBox(surface: .tray) {
                 Caps(text: "Sleep need")
-                Text(text).font(m.font(12)).foregroundColor(T.text).fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6).padding(.bottom, 9)
+                Text("Your data suggests you need about " + d(h.need) + " of sleep, not " + d(cur) + ". Use this?")
+                    .font(m.font(12.5, true)).foregroundColor(T.text).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6).padding(.bottom, 3)
+                    .help(h.high - h.low > 0.01 ? "Likely " + d(h.low) + " to " + d(h.high) : "")
+                Text(NeedEstimate.evidence(h)).font(m.font(11.5)).foregroundColor(T.muted).fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 9)
                 HStack(spacing: 6) {
-                    Btn(text: "Use " + d(h.need), kind: 0) { Settings.set("SleepNeed", h.need); model.refreshEnergy(opening: false) }
-                    Btn(text: "Keep " + d(cur), kind: 2) { Settings.set("NeedDeclined", h.need); model.changed() }
+                    Btn(text: "Use this", kind: 0) {
+                        Settings.set("SleepNeed", h.need); Settings.set("NeedDeclined", 0); Settings.set("NeedDeclinedOn", 0)
+                        model.refreshEnergy(opening: false)
+                    }
+                    Btn(text: "Keep mine", kind: 2) {
+                        Settings.set("NeedDeclined", h.need); Settings.set("NeedDeclinedOn", NeedEstimate.dayNumber(today))
+                        model.changed()
+                    }
                     Spacer(minLength: 0)
                 }
             }
         }
-    }
-
-    func message(_ h: NeedEstimate.Result, _ cur: Double) -> String {
-        let d = AppModel.durShort
-        let with = EnergyModel.build(SleepLog.data.nights, need: h.need, day: SleepLog.today(AppModel.now()))
-        var text = "Your check-ins point to a sleep need of about " + d(h.need)
-        if h.high - h.low > 0.01 { text += " (likely " + d(h.low) + " to " + d(h.high) + ")" }
-        text += ", from " + String(h.days) + " days. It is set to " + d(cur) + "."
-        if let w = with {
-            text += " With " + d(h.need) + " your sleep debt would read " + (w.debtHours >= 0.25 ? d(w.debtHours) : "none")
-                + " instead of " + (e.debtHours >= 0.25 ? d(e.debtHours) : "none") + "."
-        }
-        return text
     }
 }
 

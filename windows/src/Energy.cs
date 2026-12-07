@@ -16,6 +16,30 @@ using IO = System.IO;
 
 namespace Corner
 {
+    /// Shapes a clock time as it is typed, so "1245" shows as "12:45" without the colon being typed.
+    public static class ClockText
+    {
+        /// Keeps digits and ":" only, and puts the colon in once enough digits are there: three digits
+        /// give "9:30", four give "12:45". `auto` says the colon in the box is ours and may be moved as
+        /// more is typed; it carries between calls. It goes off when the user types a colon themselves or
+        /// deletes part of what is there (backspacing through "12:45" is not fought over), and comes back
+        /// when the box is empty, everything in it was typed over at once, or a digit is typed once no colon is left. `added` is the text this
+        /// change put in, `removed` how many characters it took out.
+        public static string Shape(string raw, string added, int removed, ref bool auto)
+        {
+            Func<string, string> keep = s => new string((s ?? "").Where(ch => char.IsDigit(ch) || ch == ':').ToArray());
+            string clean = keep(raw), typed = keep(added);
+            if (clean.Length == 0) { auto = true; return clean; }       // empty again: shape the next thing typed
+            if (removed > 0 && clean == typed) auto = true;             // selected it all and typed over it
+            else if (removed > 0 || typed.Contains(":")) auto = false;
+            if (typed.Length > 0 && clean.IndexOf(':') < 0) auto = true; // digits typed into a box with no colon left: shape again
+            if (typed.Length == 0 || !auto) return clean;
+            string digits = clean.Replace(":", "");                     // any colon here is one we put in
+            if (digits.Length < 3 || digits.Length > 4) return clean;   // 1-2 digits: the hour is still being typed
+            return digits.Substring(0, digits.Length - 2) + ":" + digits.Substring(digits.Length - 2);
+        }
+    }
+
     // ---------------------------------------------------------------- the model
 
     /// Two-process model of alertness (Borbely): sleep pressure S that builds while awake and
@@ -753,7 +777,7 @@ namespace Corner
             public readonly TextBox Box;
             readonly TextBlock tag;
             readonly bool waking, daytime;
-            bool pm, manual, fixing;
+            bool pm, manual, fixing, autoColon = true;
             static readonly Regex Rx = new Regex(@"^(\d{1,2})(?::?(\d{2}))?$");
 
             public TimeEntry(string hintText, bool waking, bool daytime = false)
@@ -772,7 +796,13 @@ namespace Corner
                 Box.TextChanged += (s, e) =>
                 {
                     if (fixing) return;
-                    string clean = new string(Box.Text.Where(ch => char.IsDigit(ch) || ch == ':').ToArray());
+                    // digits and ":" only, and the colon put in as the digits are typed ("1245" -> "12:45", ClockText)
+                    int put = 0, took = 0;
+                    foreach (TextChange c in e.Changes) { put += c.AddedLength; took += c.RemovedLength; }
+                    string typed = "";
+                    foreach (TextChange c in e.Changes)
+                        if (c.AddedLength > 0 && c.Offset + c.AddedLength <= Box.Text.Length) typed += Box.Text.Substring(c.Offset, c.AddedLength);
+                    string clean = ClockText.Shape(Box.Text, put > 0 ? typed : "", took, ref autoColon);
                     if (clean != Box.Text) { fixing = true; Box.Text = clean; Box.CaretIndex = clean.Length; fixing = false; }
                     hint.Visibility = Box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                     Box.Foreground = T.Text;
@@ -871,6 +901,6 @@ namespace Corner
             if (mode == "latenap") SleepLog.AddNap(day, day.AddHours(17), day.AddHours(17).AddMinutes(40));
         }
 
-        void DemoAfterShow(string mode) { if (mode == "all") { allOpen = true; FocusLayout(); } if (mode == "adding") { addOpen = true; FocusLayout(); } if (mode == "timer") { StartTimer(Upcoming()[0]); timerEnd = timerEnd.AddSeconds(-754); RepaintTimers(); DrawFocus(); } if (mode == "timeup") { StartTimer(Upcoming()[0]); TimeUp(); } if (mode == "timeuppop") { shown = false; gen++; Hide(); StartTimer(Upcoming()[0]); TimeUp(); } if (mode == "nextup") { CompleteTask(Upcoming()[0]); } if (mode == "moved") { if (Environment.GetEnvironmentVariable("CORNER_FULL") == "1") EnterFull(); moving = true; moveLeft = Left; moveTop = Top; Left -= 300; Top += 120; EndMove(); } if (Environment.GetEnvironmentVariable("CORNER_FULL") == "1") EnterFull(); if (mode == "editsplit") { SleepLog.Record(SleepLog.BuildSplit(new[] { new TimeSpan(23, 0, 0), new TimeSpan(4, 45, 0), new TimeSpan(6, 30, 0) }, new[] { new TimeSpan(4, 0, 0), new TimeSpan(6, 0, 0), new TimeSpan(7, 30, 0) }, SleepLog.Today(Now()))); RefreshEnergy(false); SetTab(1); OpenCheckIn(true); } if (mode == "energy" || mode == "real" || mode == "plan" || mode == "split" || mode == "nap" || mode == "latenap") SetTab(1); if (mode == "feedback") { Feedback.Log(Now(), "7", energy); ShowFeedback(Now()); } if (mode == "routines") { routinesOpen = true; SetTab(1); } if (mode == "drag") { SetTab(1); After(1200, () => { var p = chartThumb.PointToScreen(new Point(chartThumb.ActualWidth / 2, chartThumb.ActualHeight / 2)); IO.File.WriteAllText(IO.Path.Combine(Store.Dir, "thumb.txt"), (int)p.X + "," + (int)p.Y); }); } if (mode == "scroll") { chartOffset = 520; SetTab(1); } if (mode == "addroutine") { routinesOpen = true; newRoutineText = "Read a paper"; newRoutineEnergy = "high"; newRoutineMin = 45; SetTab(1); After(400, () => energyScroll.ScrollToEnd()); } if (mode == "debt") { debtOpen = true; SetTab(1); } if (mode == "history") { ToggleSettings(); After(400, () => settingsScroll.ScrollToEnd()); } if (mode == "settings") ToggleSettings(); if (mode == "updates") { updateNote = "You have the latest version."; ToggleSettings(); After(400, () => settingsScroll.ScrollToVerticalOffset(640)); } if (mode == "plan") MakePlan(); if (mode == "realplan" || mode == "realsplit") { SetTab(1); MakePlan(); if (mode == "realsplit" && proposal.Any(x => x.CanSplit)) SplitInPlan(proposal.First(x => x.CanSplit).Id, true);  After(500, () => energyScroll.ScrollToEnd()); } if (mode == "applied") { MakePlan(); ApplyPlan(); SetTab(0); } if (mode == "routinesone") { routinesOpen = true; SetTab(1); AddRoutinesToToday(Routines.Data.Routines.Take(1)); } if (mode == "drawtime") { allOpen = true; FocusLayout(); DemoDrawTime(); } if (mode == "livetime") DemoLiveTime(); if (mode.StartsWith("toskin") && mode.Length == 7) { ToggleSettings(); int to = mode[6] - '0'; After(300, () => SetSkin(to)); } if (mode == "toglass" || mode == "tosage") { ToggleSettings(); After(300, () => SetSkin(mode == "toglass" ? 1 : 0)); } if (mode == "statsopen") { statOpen[0] = statOpen[2] = true; DrawEnergy(); } DemoWork(mode); DemoSections(mode); }
+        void DemoAfterShow(string mode) { if (mode == "all") { allOpen = true; FocusLayout(); } if (mode == "adding") { addOpen = true; FocusLayout(); } if (mode == "timer") { StartTimer(Upcoming()[0]); timerEnd = timerEnd.AddSeconds(-754); RepaintTimers(); DrawFocus(); } if (mode == "timeup") { StartTimer(Upcoming()[0]); TimeUp(); } if (mode == "timeuppop") { shown = false; gen++; Hide(); StartTimer(Upcoming()[0]); TimeUp(); } if (mode == "nextup") { CompleteTask(Upcoming()[0]); } if (mode == "moved") { if (Environment.GetEnvironmentVariable("CORNER_FULL") == "1") EnterFull(); moving = true; moveLeft = Left; moveTop = Top; Left -= 300; Top += 120; EndMove(); } if (Environment.GetEnvironmentVariable("CORNER_FULL") == "1") EnterFull(); if (mode == "editsplit") { SleepLog.Record(SleepLog.BuildSplit(new[] { new TimeSpan(23, 0, 0), new TimeSpan(4, 45, 0), new TimeSpan(6, 30, 0) }, new[] { new TimeSpan(4, 0, 0), new TimeSpan(6, 0, 0), new TimeSpan(7, 30, 0) }, SleepLog.Today(Now()))); RefreshEnergy(false); SetTab(1); OpenCheckIn(true); } if (mode == "energy" || mode == "real" || mode == "plan" || mode == "split" || mode == "nap" || mode == "latenap") SetTab(1); if (mode == "feedback") { Feedback.Log(Now(), "7", energy); ShowFeedback(Now()); } if (mode == "routines") { routinesOpen = true; SetTab(1); } if (mode == "drag") { SetTab(1); After(1200, () => { var p = chartThumb.PointToScreen(new Point(chartThumb.ActualWidth / 2, chartThumb.ActualHeight / 2)); IO.File.WriteAllText(IO.Path.Combine(Store.Dir, "thumb.txt"), (int)p.X + "," + (int)p.Y); }); } if (mode == "scroll") { chartOffset = 520; SetTab(1); } if (mode == "addroutine") { routinesOpen = true; newRoutineText = "Read a paper"; newRoutineEnergy = "high"; newRoutineMin = 45; SetTab(1); After(400, () => energyScroll.ScrollToEnd()); } if (mode == "debt") { debtOpen = true; SetTab(1); } if (mode == "history") { ToggleSettings(); After(400, () => settingsScroll.ScrollToEnd()); } if (mode == "settings") ToggleSettings(); if (mode == "updates") { updateNote = "You have the latest version."; ToggleSettings(); After(400, () => settingsScroll.ScrollToVerticalOffset(640)); } if (mode == "plan") MakePlan(); if (mode == "realplan" || mode == "realsplit") { SetTab(1); MakePlan(); if (mode == "realsplit" && proposal.Any(x => x.CanSplit)) SplitInPlan(proposal.First(x => x.CanSplit).Id, true);  After(500, () => energyScroll.ScrollToEnd()); } if (mode == "applied") { MakePlan(); ApplyPlan(); SetTab(0); } if (mode == "routinesone") { routinesOpen = true; SetTab(1); AddRoutinesToToday(Routines.Data.Routines.Take(1)); } if (mode == "drawtime") { allOpen = true; FocusLayout(); DemoDrawTime(); } if (mode == "livetime") DemoLiveTime(); if (mode.StartsWith("toskin") && mode.Length == 7) { ToggleSettings(); int to = mode[6] - '0'; After(300, () => SetSkin(to)); } if (mode == "toglass" || mode == "tosage") { ToggleSettings(); After(300, () => SetSkin(mode == "toglass" ? 1 : 0)); } if (mode == "statsopen") { statOpen[0] = statOpen[2] = true; DrawEnergy(); } if (mode == "needcard") { Settings.Set("SleepNeed", 7); RefreshEnergy(false); SetTab(1); Action nc = () => { needHint = new NeedEstimate.Result { Ready = true, Need = 7.75, Low = 7.5, High = 8, Days = 21, Fresher = 1.3 }; DrawEnergy(); }; nc(); After(700, nc); } DemoWork(mode); DemoSections(mode); }
     }
 }

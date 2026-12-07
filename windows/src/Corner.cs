@@ -1020,15 +1020,17 @@ namespace Corner
             Grid.SetColumn(label, 1); main.Children.Add(label);
 
             // due chip (or a faint clock on hover when there is no date)
-            FrameworkElement clockIcon = null, etag = null;
+            FrameworkElement clockIcon = null, etag = null, lenLater = null;
             if (!t.Done)
             {
                 var chip = new StackPanel { Orientation = Orientation.Horizontal, Height = rowH, VerticalAlignment = VerticalAlignment.Top, Background = Brushes.Transparent, Cursor = Cursors.Hand };
                 if (t.Routine != null) chip.Children.Add(RoutineMark());
-                etag = EnergyTag(t); chip.Children.Add(etag); // deep / light / unset, one click cycles
+                // effort bars and the length, each with its own click (UiEnergy.cs); `etag` is the part
+                // that shows on hover only (unset effort bars); a missing length stays in view as "+ duration"
                 // by priority (Work.cs) nothing is "overdue", and a time an old schedule gave a task is not shown
                 bool prioRow = PriorityMode, overdue = t.Overdue && !prioRow;
                 var due = prioRow && t.Planned ? null : t.DueAt;
+                FrameworkElement tagEl = EnergyTag(t, out etag, due != null); chip.Children.Add(tagEl); lenLater = tagEl.Tag as FrameworkElement; // with a date beside it, "+ duration" waits for hover
                 if (due != null)
                 {
                     Brush b = overdue ? T.Danger : due.Value.Date <= DateTime.Today ? (Brush)T.Text : T.Muted;
@@ -1083,14 +1085,16 @@ namespace Corner
                 if (dragging) return;
                 Anim(hover, OpacityProperty, 1, 90); Anim(del, OpacityProperty, 1, 90);
                 if (clockIcon != null) Anim(clockIcon, OpacityProperty, 1, 90);
-                if (etag is Grid) Anim(etag, OpacityProperty, 1, 90);
+                if (etag != null) Anim(etag, OpacityProperty, 1, 90);
+                if (lenLater != null) lenLater.Visibility = Visibility.Visible;
             };
             main.MouseLeave += (s, e) =>
             {
                 if (dragging) return;
                 Anim(hover, OpacityProperty, 0, 180); Anim(del, OpacityProperty, 0, 180);
                 if (clockIcon != null && whenOpenId != t.Id) Anim(clockIcon, OpacityProperty, 0, 180);
-                if (etag is Grid) Anim(etag, OpacityProperty, 0, 180);
+                if (etag != null) Anim(etag, OpacityProperty, 0, 180);
+                if (lenLater != null) lenLater.Visibility = Visibility.Collapsed;
             };
 
             box.MouseLeftButtonDown += (s, e) =>

@@ -621,6 +621,12 @@ final class AppModel: ObservableObject {
     }
 
     /// Energy on a row: one click cycles unset -> low -> med -> high -> unset.
+    func stepLength(_ t: TaskItem) {
+        t.minutes = TaskTags.nextLen(t.minutes)
+        save()
+        changed()
+    }
+
     func cycleEnergy(_ t: TaskItem) {
         let level = TaskTags.level(t.energy)
         t.energy = level == nil ? "low" : level == "low" ? "medium" : level == "medium" ? "high" : nil

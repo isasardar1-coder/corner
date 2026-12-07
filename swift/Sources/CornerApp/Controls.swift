@@ -467,9 +467,15 @@ final class TimeEntryModel: ObservableObject, Identifiable {
     @Published var pm: Bool
     @Published var bad = false
     var manual = false
+    var autoColon = true
     @Published var text: String = "" {
         didSet {
-            let clean = String(text.filter { $0.isNumber || $0 == ":" }.prefix(5))
+            // digits and ":" only, and the colon put in as the digits are typed ("1245" -> "12:45", ClockText)
+            var added = "", removed = 0
+            if text.hasPrefix(oldValue) { added = String(text.dropFirst(oldValue.count)) }
+            else if oldValue.hasPrefix(text) { removed = oldValue.count - text.count }
+            else { added = text; removed = oldValue.count }
+            let clean = String(ClockText.shape(text, added, removed, &autoColon).prefix(5))
             if clean != text { text = clean }
             bad = false
             if !manual, let r = read() {

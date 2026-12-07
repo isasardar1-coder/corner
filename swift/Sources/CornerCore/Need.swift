@@ -26,6 +26,7 @@ public enum NeedEstimate {
         public var low: Double = 0
         public var high: Double = 0
         public var days: Int = 0          // days that could be used
+        public var fresher: Double = 0    // how much fresher (1-10 points) days after nights at or above `need` were rated than those below
         public var note: String = ""      // one line saying where things stand
         public init() {}
     }
@@ -152,9 +153,35 @@ public enum NeedEstimate {
         r.need = Swift.max(floor, best)
         r.low = Swift.max(floor, low)
         r.high = Swift.max(r.need, high)
+        let upDays = days.filter { $0[0] >= best - 1e-9 }, downDays = days.filter { $0[0] < best - 1e-9 }
+        r.fresher = upDays.reduce(0.0) { $0 + $1[1] } / Double(upDays.count) - downDays.reduce(0.0) { $0 + $1[1] } / Double(downDays.count)
         r.ready = true
         let range = r.high - r.low > 0.01 ? " (likely " + dur(r.low) + " to " + dur(r.high) + ")" : ""
         r.note = "From " + String(n) + " days of check-ins: a sleep need of about " + dur(r.need) + range + "."
         return r
+    }
+
+    public static let declineDays = 14      // after "Keep mine", the suggestion waits this many days...
+    public static let declineMove = 0.25    // ...unless the estimate moves this many hours (15 minutes) from the one turned down
+
+    /// The day as a whole number of days since 30 Dec 1899 (DateTime.ToOADate of a date), for settings.json.
+    public static func dayNumber(_ d: Date) -> Double {
+        let base = CornerTime.calendar.date(from: DateComponents(year: 1899, month: 12, day: 30))!
+        return Double(CornerTime.calendar.dateComponents([.day], from: base, to: d.dateOnly).day ?? 0)
+    }
+
+    /// Whether to offer the figure: there is one, it is 15 minutes or more from the setting, and it was not turned down
+    /// in the last two weeks (a figure 15 minutes or more from the one turned down is offered at once).
+    /// `declinedOn` is dayNumber of the day "Keep mine" was pressed, 0 if never. Port of ShouldOffer (Need.cs).
+    public static func shouldOffer(_ h: Result?, _ current: Double, _ declinedNeed: Double, _ declinedOn: Double, _ today: Date) -> Bool {
+        guard let h = h, h.ready, abs(h.need - current) >= declineMove - 0.001 else { return false }
+        if declinedNeed <= 0 || declinedOn <= 0 { return true }
+        return dayNumber(today) - declinedOn >= Double(declineDays) || abs(h.need - declinedNeed) >= declineMove - 0.001
+    }
+
+    /// The one line of evidence under the suggestion.
+    public static func evidence(_ h: Result) -> String {
+        let pts = h.fresher >= 0.95 ? " by about " + NetFormat.optional(h.fresher, 1) + " points out of 10" : ""
+        return "Over " + String(h.days) + " days you rated your energy higher after nights of " + dur(h.need) + " or more" + pts + ", and more sleep than that made little difference."
     }
 }

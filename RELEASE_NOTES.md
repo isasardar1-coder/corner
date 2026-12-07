@@ -1,4 +1,4 @@
-## Corner 1.1.11
+## Corner 1.1.12
 
 Downloads: **Corner-Windows.zip** (Windows 10 and 11) and **Corner-Mac-Swift.zip** (Mac, Apple Silicon and Intel,
 macOS 12 or newer). The [README](https://github.com/isasardar1-coder/corner#readme) says how to open them the first time.
@@ -13,12 +13,12 @@ macOS 12 or newer). The [README](https://github.com/isasardar1-coder/corner#read
 
 ### New on Windows and on the Mac
 
-- **A day's work ends with the day.** A task you worked on, paused and did not pick up again before the day ended
-  (4am, as everywhere in Corner) is logged under Done for that day, with the time you worked on it. The task itself
-  stays in your list until you click its circle, and its stopwatch starts again from zero. A task whose timer is
-  running at 4am is left alone. The first time this runs, a task carrying time from several earlier days has all
-  of it logged against the last day you worked on it.
-- **A task's length, typed more freely.** As well as `45m` and `2h`, the Add box and a task's title now take
-  `45 min`, `45 minutes`, `2 hours` and `1.5h`. By priority the stopwatch turns red once a task has taken longer than
-  its length (30 minutes when none is given), as before.
-- **A hint that shows it.** By priority the empty Add box reads: try "report 45m".
+- **The colon in sleep and wake times is put in for you.** Type `1245` and the box shows `12:45`; `930` shows
+  `9:30`. Typing the colon yourself still works, and backspacing is not fought over.
+- **A missing duration can be added later.** A task saved without a length now shows a faint **+ duration** beside
+  its effort bars. Each click steps it through 15m, 30m, 45m, 1h and 1h30, then back to none. On a row that also
+  shows a date, it appears when you hover over the row.
+- **Your sleep need, suggested in the morning.** Once your check-ins point to a sleep need 15 minutes or more from
+  your setting, a card appears under the chart right after you enter the night's sleep: "Your data suggests you
+  need about 7h 45m of sleep, not 7h. Use this?", with one line on why. **Use this** changes the setting;
+  **Keep mine** puts it away for two weeks, unless the estimate moves by 15 minutes or more.

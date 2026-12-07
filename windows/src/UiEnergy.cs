@@ -342,7 +342,7 @@ namespace Corner
             }
             AddChart(c, view, W, H, Y, now); // the cursor, and scrolling in the corner panel (UiSleep.cs)
             EndCard();
-            if (!full) return; // the corner panel is the chart alone; the figures, naps, rating, the plan and routines are in Full Mode
+            if (!full) { DrawNeedHint(now); return; } // the corner panel is the chart (and a sleep-need suggestion, once there is one); the figures, naps, rating, the plan and routines are in Full Mode
 
             ToSection(SecStats);
             // slept / debt / need
@@ -408,22 +408,25 @@ namespace Corner
             ShowSections();
         }
 
-        /// The sleep need your check-ins point to (Need.cs), offered once it differs from the setting by 15 minutes or more.
-        /// Nothing changes until "Use" is pressed. "Keep" is remembered, so the same figure is not offered again.
+        /// The sleep need your check-ins point to (Need.cs), offered as one calm card on the morning's view once
+        /// today's wake time is entered and the figure is 15 minutes or more from the setting. Nothing changes until
+        /// "Use this" is pressed. "Keep mine" puts it away for two weeks, unless the estimate moves 15 minutes or more.
         void DrawNeedHint(DateTime now)
         {
             var h = needHint; double cur = energy.Need;
-            if (h == null || !h.Ready || Math.Abs(h.Need - cur) < 0.249 || Math.Abs(Settings.Get("NeedDeclined", 0) - h.Need) < 0.249) return;
-            var with = EnergyModel.Build(SleepLog.Data.Nights, h.Need, SleepLog.Today(now));
-            string text = "Your check-ins point to a sleep need of about " + DurShort(h.Need)
-                + (h.High - h.Low > 0.01 ? " (likely " + DurShort(h.Low) + " to " + DurShort(h.High) + ")" : "") + ", from " + h.Days + " days. It is set to " + DurShort(cur) + "."
-                + (with != null ? " With " + DurShort(h.Need) + " your sleep debt would read " + (with.DebtHours >= 0.25 ? DurShort(with.DebtHours) : "none") + " instead of " + (energy.DebtHours >= 0.25 ? DurShort(energy.DebtHours) : "none") + "." : "");
+            var today = SleepLog.Today(now);
+            var night = SleepLog.ForDay(today);
+            if (night == null || night.Assumed) return; // only after this morning's sleep and wake times are in
+            if (!NeedEstimate.ShouldOffer(h, cur, Settings.Get("NeedDeclined", 0), Settings.Get("NeedDeclinedOn", 0), today)) return;
             BeginCard(T.Tray);
             sect.Children.Add(Caps("Sleep need"));
-            sect.Children.Add(new TextBlock { Text = text, FontSize = Z(12), Foreground = T.Text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 9) });
+            var head = new TextBlock { Text = "Your data suggests you need about " + DurShort(h.Need) + " of sleep, not " + DurShort(cur) + ". Use this?", FontSize = Z(12.5), FontWeight = SemiSmall, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 3) };
+            if (h.High - h.Low > 0.01) head.ToolTip = "Likely " + DurShort(h.Low) + " to " + DurShort(h.High);
+            sect.Children.Add(head);
+            sect.Children.Add(new TextBlock { Text = NeedEstimate.Evidence(h), FontSize = Z(11.5), Foreground = T.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 9) });
             var row = new WrapPanel { Margin = new Thickness(0, 0, 0, -Sp(6, 5)) };
-            row.Children.Add(Btn("Use " + DurShort(h.Need), 0, () => { Settings.Set("SleepNeed", h.Need); RefreshEnergy(false); }));
-            row.Children.Add(Btn("Keep " + DurShort(cur), 2, () => { Settings.Set("NeedDeclined", h.Need); DrawEnergy(); }));
+            row.Children.Add(Btn("Use this", 0, () => { Settings.Set("SleepNeed", h.Need); Settings.Set("NeedDeclined", 0); Settings.Set("NeedDeclinedOn", 0); RefreshEnergy(false); }));
+            row.Children.Add(Btn("Keep mine", 2, () => { Settings.Set("NeedDeclined", h.Need); Settings.Set("NeedDeclinedOn", today.ToOADate()); DrawEnergy(); }));
             sect.Children.Add(row);
             EndCard();
         }
@@ -816,30 +819,55 @@ namespace Corner
 
         // ------------------------------------------------------------ energy on a task row
 
-        /// Energy on a task row: one to three bars, then "phys" and the length. One click cycles unset -> low -> med -> high -> unset.
-        FrameworkElement EnergyTag(TaskItem t)
+        /// Energy on a task row: one to three bars, then "phys", then the length. One click on the bars cycles
+        /// unset -> low -> med -> high -> unset; one click on the length cycles 15 -> 30 -> 45 -> 60 -> 90 -> none
+        /// (`TaskTags.NextLen`), so a task saved without one can be given a length here as well as in its title.
+        /// With no length set it reads "+ duration", faint but always shown; empty effort bars show only on hover.
+        FrameworkElement EnergyTag(TaskItem t) { FrameworkElement etFade; return EnergyTag(t, out etFade); }
+
+        /// `fade` is the part to show only while the row is hovered (MakeRow animates it), or null when
+        /// everything on the tag is set and so always shown.
+        /// `lenOnHover`: a row already busy with a date chip shows "+ duration" only on hover, so the title keeps its room.
+        FrameworkElement EnergyTag(TaskItem t, out FrameworkElement fade, bool lenOnHover = false)
         {
             string level = TaskTags.Level(t.Energy);
             int bars = level == "high" ? 3 : level == "medium" ? 2 : level == "low" ? 1 : 0;
-            var parts = new List<string>();
-            if (t.Kind == "physical") parts.Add("phys");
-            if (t.Minutes > 0) parts.Add(TaskTags.Len(t.Minutes));
             var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var b = Bars(bars); b.Margin = new Thickness(2, 0, parts.Count > 0 ? 5 : 0, 1);
-            sp.Children.Add(b);
-            if (parts.Count > 0) sp.Children.Add(new TextBlock { Text = string.Join(" ", parts), FontSize = Z(10.5), Foreground = T.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 1) });
-            // nothing set: the empty bars only show while the row is hovered (MakeRow fades a Grid in and out)
-            FrameworkElement el;
-            if (bars > 0 || parts.Count > 0) el = new Border { Child = sp };
-            else { var g = new Grid { Opacity = 0 }; g.Children.Add(sp); el = g; }
-            el.Margin = new Thickness(0, 0, 6, 0); el.Cursor = Cursors.Hand; el.ToolTip = level == null ? "Energy: not set" : "Energy: " + level;
-            if (el is Border) ((Border)el).Background = Brushes.Transparent; else ((Grid)el).Background = Brushes.Transparent;
-            el.MouseLeftButtonDown += (s, ev) =>
+
+            // the bars: one click changes the effort
+            var b = Bars(bars);
+            var barHost = new Border { Child = b, Background = Brushes.Transparent, Cursor = Cursors.Hand, Padding = new Thickness(2, 0, 5, 1), VerticalAlignment = VerticalAlignment.Center, ToolTip = Tip((level == null ? "Effort: not set" : "Effort: " + level) + " · click to change") };
+            barHost.MouseLeftButtonDown += (s, ev) =>
             {
                 ev.Handled = true;
                 t.Energy = level == null ? "low" : level == "low" ? "medium" : level == "medium" ? "high" : null;
                 Save(); Rebuild();
             };
+            sp.Children.Add(barHost);
+
+            if (t.Kind == "physical")
+                sp.Children.Add(new TextBlock { Text = "phys", FontSize = Z(10.5), Foreground = T.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 1) });
+
+            // the length: one click steps it on, so it can be set after the task was saved
+            bool hasLen = t.Minutes > 0;
+            var lenText = new TextBlock { Text = hasLen ? TaskTags.Len(t.Minutes) : "+ duration", FontSize = Z(10.5), Foreground = hasLen ? T.Muted : T.Faint, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 1) };
+            var lenHost = new Border { Child = lenText, Background = Brushes.Transparent, Cursor = Cursors.Hand, Padding = new Thickness(0, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = Tip(hasLen ? "Length: " + t.Minutes + " min · click for " + (TaskTags.NextLen(t.Minutes) == 0 ? "none" : TaskTags.NextLen(t.Minutes) + " min") : "No length · click to set one (" + Planner.DefaultMinutes + " min is assumed)") };
+            lenHost.MouseLeftButtonDown += (s, ev) =>
+            {
+                ev.Handled = true;
+                t.Minutes = TaskTags.NextLen(t.Minutes);
+                Save(); Rebuild();
+            };
+            sp.Children.Add(lenHost);
+
+            // a missing length stays in view ("+ duration", faint) so it can be filled in later; unset effort
+            // bars show only while the row is hovered
+            FrameworkElement el = new Border { Child = sp, Background = Brushes.Transparent };
+            el.Margin = new Thickness(0, 0, 6, 0);
+            if (bars == 0) { barHost.Opacity = 0; fade = barHost; }
+            else fade = null;
+            // on a row with a date, "+ duration" takes no room until the row is hovered (MakeRow shows the el.Tag part)
+            if (!hasLen && lenOnHover) { lenHost.Visibility = Visibility.Collapsed; el.Tag = lenHost; }
             return el;
         }
     }

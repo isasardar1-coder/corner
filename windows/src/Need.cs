@@ -28,6 +28,7 @@ namespace Corner
             public bool Ready;              // there is a figure to suggest
             public double Need, Low, High;  // the figure and its likely range, hours
             public int Days;                // days that could be used
+            public double Fresher;          // how much fresher (points on the 1-10 scale) you rated days after nights at or above Need than below it
             public string Note;             // one line saying where things stand
         }
 
@@ -115,9 +116,30 @@ namespace Corner
                 return r;
             }
             r.Need = Math.Max(Floor, best); r.Low = Math.Max(Floor, low); r.High = Math.Max(r.Need, high);
+            r.Fresher = days.Where(d => d[0] >= best - 1e-9).Average(d => d[1]) - days.Where(d => d[0] < best - 1e-9).Average(d => d[1]);
             r.Ready = true;
             r.Note = "From " + n + " days of check-ins: a sleep need of about " + Dur(r.Need) + (r.High - r.Low > 0.01 ? " (likely " + Dur(r.Low) + " to " + Dur(r.High) + ")" : "") + ".";
             return r;
+        }
+
+        public const int DeclineDays = 14;      // after "Keep mine", the suggestion waits this many days...
+        public const double DeclineMove = 0.25; // ...unless the estimate moves this many hours (15 minutes) from the one turned down
+
+        /// Whether to put the suggestion in front of you: there is a figure, it is 15 minutes or more from your setting, and
+        /// it was not turned down in the last two weeks (a new figure 15 minutes or more from the one turned down is asked at once).
+        /// `declinedOn` is the day "Keep mine" was pressed (DateTime.ToOADate), 0 if never or not recorded.
+        public static bool ShouldOffer(Result h, double current, double declinedNeed, double declinedOn, DateTime today)
+        {
+            if (h == null || !h.Ready || Math.Abs(h.Need - current) < DeclineMove - 0.001) return false;
+            if (declinedNeed <= 0 || declinedOn <= 0) return true;
+            return (today.Date - DateTime.FromOADate(declinedOn).Date).TotalDays >= DeclineDays || Math.Abs(h.Need - declinedNeed) >= DeclineMove - 0.001;
+        }
+
+        /// The one line of evidence under the suggestion.
+        public static string Evidence(Result h)
+        {
+            string pts = h.Fresher >= 0.95 ? " by about " + h.Fresher.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " points out of 10" : "";
+            return "Over " + h.Days + " days you rated your energy higher after nights of " + Dur(h.Need) + " or more" + pts + ", and more sleep than that made little difference.";
         }
     }
 }

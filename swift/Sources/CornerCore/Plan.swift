@@ -29,6 +29,14 @@ public enum TaskTags {
         return minutes % 60 == 0 ? String(minutes / 60) + "h" : String(minutes) + "m"
     }
 
+    /// The lengths a click steps through on a task row: 15, 30, 45, 60, 90, then back to none (0).
+    /// A length typed in the title goes up to the next step above it, so nothing typed is skipped over.
+    public static let lenSteps = [15, 30, 45, 60, 90]
+    public static func nextLen(_ minutes: Int) -> Int {
+        for s in lenSteps where minutes < s { return s }
+        return 0
+    }
+
     /// Pulls "!high" / "!med" / "!low", "!phys" / "!mental" and a length like "45m" out of the text; returns the rest.
     /// Text that is nothing but tags is returned as plain text, with no tags.
     public static func extract(_ text: String?) -> (text: String, energy: String?, minutes: Int, kind: String?) {

@@ -770,6 +770,11 @@ final class PanelController: NSObject, NSMenuDelegate {
         case "routines": model.routinesOpen = true; model.setTab(1)
         case "stats": model.statOpen[0] = true; model.statOpen[2] = true // Slept and Need open, as "statsopen" on Windows
         case "debt": model.statOpen[1] = true; model.debtOpen = true
+        case "needcard": // the sleep-need suggestion (NeedHintCard), as "needcard" on Windows
+            Settings.set("SleepNeed", 7); model.refreshEnergy(opening: false); model.setTab(1)
+            let r = NeedEstimate.Result(); r.ready = true; r.need = 7.75; r.low = 7.5; r.high = 8; r.days = 21; r.fresher = 1.3
+            model.needHint = r; model.changed()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.model.needHint = r; self?.model.changed() }
         case "settings": model.toggleSettings()
         case "grips": model.showGrips = true
         case "napform": model.napOpen = true; model.statOpen[0] = true; model.statOpen[2] = true

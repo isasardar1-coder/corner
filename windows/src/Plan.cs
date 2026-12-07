@@ -42,6 +42,15 @@ namespace Corner
         public static string Short(string level) { return level == "medium" ? "med" : level; }
         public static string Len(int minutes) { return minutes % 60 == 0 ? minutes / 60 + "h" : minutes + "m"; }
 
+        /// The lengths a click steps through on a task row: 15, 30, 45, 60, 90, then back to none (0).
+        /// A length typed in the title goes up to the next step above it, so nothing typed is skipped over.
+        public static readonly int[] LenSteps = { 15, 30, 45, 60, 90 };
+        public static int NextLen(int minutes)
+        {
+            foreach (int s in LenSteps) if (minutes < s) return s;
+            return 0;
+        }
+
         public static string Extract(string text, out string energy, out int minutes)
         {
             string kind;

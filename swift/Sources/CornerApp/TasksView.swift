@@ -387,7 +387,7 @@ struct DueChip: View {
             if t.routine != nil {
                 Text("↻").font(m.font(11.5)).foregroundColor(T.faint).padding(.trailing, 3).padding(.bottom, 2)
             }
-            EnergyTag(t: t, rowHot: rowHot)
+            EnergyTag(t: t, rowHot: rowHot, lenOnHover: shown != nil) // with a date beside it, "+ duration" waits for hover
             if let due = shown {
                 let today = due.dateOnly <= Date().dateOnly
                 let b: Color = overdue ? T.danger : (today ? T.text : T.muted)
@@ -421,29 +421,39 @@ struct DueChip: View {
     }
 }
 
-/// Effort as one to three bars, with "phys" and the length beside them; one click cycles the effort.
+/// Effort as one to three bars, then "phys", then the length. One click on the bars cycles the effort; one click on
+/// the length steps 15 -> 30 -> 45 -> 60 -> 90 -> none (TaskTags.nextLen), so a task saved without one can be given one.
+/// With no length set it reads "+ duration", faint but always shown (only on hover on a row that also shows a date,
+/// where it takes no room until then); empty effort bars show only on hover. Port of EnergyTag (UiEnergy.cs).
 struct EnergyTag: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.m) var m
     let t: TaskItem
     let rowHot: Bool
+    var lenOnHover = false
 
     var body: some View {
         let level = TaskTags.level(t.energy)
         let bars = level == "high" ? 3 : level == "medium" ? 2 : level == "low" ? 1 : 0
-        var parts: [String] = []
-        if t.kind == "physical" { parts.append("phys") }
-        if t.minutes > 0 { parts.append(TaskTags.len(t.minutes)) }
-        let set = bars > 0 || !parts.isEmpty
+        let hasLen = t.minutes > 0
+        let next = TaskTags.nextLen(t.minutes)
         return HStack(spacing: 0) {
-            Bars(level: bars).padding(.leading, 2).padding(.trailing, parts.isEmpty ? 0 : 5)
-            if !parts.isEmpty { Text(parts.joined(separator: " ")).font(m.font(10.5)).foregroundColor(T.muted) }
+            Bars(level: bars).padding(.leading, 2).padding(.trailing, 5)
+                .opacity(bars > 0 || rowHot ? 1 : 0)
+                .contentShape(Rectangle())
+                .onTapGesture { model.cycleEnergy(t) }
+                .help((level == nil ? "Effort: not set" : "Effort: " + (level ?? "")) + " · click to change")
+            if t.kind == "physical" { Text("phys").font(m.font(10.5)).foregroundColor(T.muted).padding(.trailing, 5) }
+            if hasLen || !lenOnHover || rowHot {
+                Text(hasLen ? TaskTags.len(t.minutes) : "+ duration").font(m.font(10.5)).foregroundColor(hasLen ? T.muted : T.faint)
+                    .padding(.trailing, 2)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.stepLength(t) }
+                    .help(hasLen ? "Length: " + String(t.minutes) + " min · click for " + (next == 0 ? "none" : String(next) + " min")
+                                 : "No length · click to set one (" + String(Planner.defaultMinutes) + " min is assumed)")
+            }
         }
-        .opacity(set || rowHot ? 1 : 0)
         .padding(.trailing, 6)
-        .contentShape(Rectangle())
-        .onTapGesture { model.cycleEnergy(t) }
-        .help(level == nil ? "Energy: not set" : "Energy: " + (level ?? ""))
     }
 }
 

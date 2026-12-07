@@ -543,6 +543,15 @@ namespace CornerTests
                 foreach (var x in n) x.Assumed = true;
                 Check("assumed nights (skipped mornings) are not used", NeedEstimate.Build(n, c, late23).Days == 0);
             }
+            // when the morning card offers the figure (NeedEstimate.ShouldOffer)
+            var noToday = day.Date;
+            Check("evidence line names the days and the figure", clear.Ready && NeedEstimate.Evidence(clear).Contains(clear.Days + " days") && NeedEstimate.Evidence(clear).Contains("or more") && clear.Fresher > 0, NeedEstimate.Evidence(clear));
+            Check("offered when 15 min or more from the setting, never turned down", NeedEstimate.ShouldOffer(clear, clear.Need - 0.25, 0, 0, noToday));
+            Check("not offered when within 15 min of the setting", !NeedEstimate.ShouldOffer(clear, clear.Need - 0.1, 0, 0, noToday));
+            Check("not offered when not ready", !NeedEstimate.ShouldOffer(few, 7, 0, 0, noToday));
+            Check("turned down 14 days ago, same figure: offered again", NeedEstimate.ShouldOffer(clear, clear.Need + 1, clear.Need, noToday.AddDays(-14).ToOADate(), noToday));
+            Check("turned down 5 days ago, figure moved 15 min: offered again", NeedEstimate.ShouldOffer(clear, clear.Need + 1, clear.Need - 0.25, noToday.AddDays(-5).ToOADate(), noToday));
+            Check("turned down 5 days ago, figure the same: not offered (setting far off)", !NeedEstimate.ShouldOffer(clear, clear.Need + 1, clear.Need, noToday.AddDays(-5).ToOADate(), noToday));
             var mine2 = NeedEstimate.Build(realNights, Feedback.Read(), DateTime.Now);
             Console.WriteLine("  your own data: " + mine2.Note);
 
@@ -667,6 +676,32 @@ namespace CornerTests
             var hcEnd = Priority.Rank(new List<TaskItem> { pwT("Long write", "high", 90), pwT("Tidy desk", "low", 15) }, normal, normal.Peak1.To.AddMinutes(-5), 0.6, null, null);
             Check("a 90-minute high task 5 minutes before the peak ends: still first, and the reason says when the peak ends",
                 hcEnd[0].Task.Title == "Long write" && hcEnd[0].Why == "your peak lasts until " + EnergyDay.Clock(normal.Peak1.To), hcEnd[0].Why);
+
+            // the colon put into sleep and wake times as the digits are typed (ClockText, Energy.cs)
+            Func<string, string> ctType = keys =>
+            {
+                string box = ""; bool auto = true;
+                foreach (char k in keys)
+                {
+                    if (k == '<') { if (box.Length > 0) box = ClockText.Shape(box.Substring(0, box.Length - 1), "", 1, ref auto); }
+                    else box = ClockText.Shape(box + k, k.ToString(), 0, ref auto);
+                }
+                return box;
+            };
+            Check("typing 1245 shows 12:45", ctType("1245") == "12:45", ctType("1245"));
+            Check("typing 930 shows 9:30", ctType("930") == "9:30", ctType("930"));
+            Check("typing 12 stays 12, typing 6 stays 6", ctType("12") == "12" && ctType("6") == "6");
+            Check("typing 12:45 with the colon gives 12:45, not 1:245", ctType("12:45") == "12:45", ctType("12:45"));
+            Check("backspacing 12:45 is not fought over", ctType("1245<") == "12:4" && ctType("1245<<") == "12:" && ctType("1245<<<") == "12", ctType("1245<") + " / " + ctType("1245<<") + " / " + ctType("1245<<<"));
+            Check("backspacing past the colon and typing again puts it back (1245, back 3, then 45 -> 12:45)", ctType("1245<<<45") == "12:45", ctType("1245<<<45"));
+            Check("fixing the last digit: 12:45, back 1, 6 -> 12:46", ctType("1245<6") == "12:46", ctType("1245<6"));
+            Check("after clearing, the colon comes back", ctType("1245<<<<<630") == "6:30", ctType("1245<<<<<630"));
+            Check("letters are dropped", ctType("12a45") == "12:45", ctType("12a45"));
+            bool ctAuto = true;
+            Check("pasting 1245 over a selection shows 12:45", ClockText.Shape("1245", "1245", 4, ref ctAuto) == "12:45");
+            TimeSpan ctT;
+            Check("12:45 as typed still reads as a time", SleepLog.TryParseClock("12:45", true, out ctT) && ctT == new TimeSpan(12, 45, 0));
+            Check("a length set by clicking steps 0 -> 15 -> 30 -> ... -> 90 -> none", TaskTags.NextLen(0) == 15 && TaskTags.NextLen(15) == 30 && TaskTags.NextLen(90) == 0 && TaskTags.NextLen(20) == 30);
 
             Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
         }
