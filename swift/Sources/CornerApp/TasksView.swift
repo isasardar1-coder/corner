@@ -433,27 +433,40 @@ struct EnergyTag: View {
     var lenOnHover = false
 
     var body: some View {
-        let level = TaskTags.level(t.energy)
-        let bars = level == "high" ? 3 : level == "medium" ? 2 : level == "low" ? 1 : 0
-        let hasLen = t.minutes > 0
-        let next = TaskTags.nextLen(t.minutes)
+        let level: String? = TaskTags.level(t.energy)
+        let bars: Int = level == "high" ? 3 : level == "medium" ? 2 : level == "low" ? 1 : 0
+        let hasLen: Bool = t.minutes > 0
+        let showLen: Bool = hasLen || !lenOnHover || rowHot
         return HStack(spacing: 0) {
-            Bars(level: bars).padding(.leading, 2).padding(.trailing, 5)
-                .opacity(bars > 0 || rowHot ? 1 : 0)
-                .contentShape(Rectangle())
-                .onTapGesture { model.cycleEnergy(t) }
-                .help((level == nil ? "Effort: not set" : "Effort: " + (level ?? "")) + " · click to change")
+            barsPart(level, bars)
             if t.kind == "physical" { Text("phys").font(m.font(10.5)).foregroundColor(T.muted).padding(.trailing, 5) }
-            if hasLen || !lenOnHover || rowHot {
-                Text(hasLen ? TaskTags.len(t.minutes) : "+ duration").font(m.font(10.5)).foregroundColor(hasLen ? T.muted : T.faint)
-                    .padding(.trailing, 2)
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.stepLength(t) }
-                    .help(hasLen ? "Length: " + String(t.minutes) + " min · click for " + (next == 0 ? "none" : String(next) + " min")
-                                 : "No length · click to set one (" + String(Planner.defaultMinutes) + " min is assumed)")
-            }
+            if showLen { lenPart(hasLen) }
         }
         .padding(.trailing, 6)
+    }
+
+    func barsPart(_ level: String?, _ bars: Int) -> some View {
+        let tip: String = (level == nil ? "Effort: not set" : "Effort: " + (level ?? "")) + " · click to change"
+        let shown: Double = bars > 0 || rowHot ? 1 : 0
+        return Bars(level: bars).padding(.leading, 2).padding(.trailing, 5)
+            .opacity(shown)
+            .contentShape(Rectangle())
+            .onTapGesture { model.cycleEnergy(t) }
+            .help(tip)
+    }
+
+    func lenPart(_ hasLen: Bool) -> some View {
+        let next: Int = TaskTags.nextLen(t.minutes)
+        let label: String = hasLen ? TaskTags.len(t.minutes) : "+ duration"
+        let color: Color = hasLen ? T.muted : T.faint
+        let nextText: String = next == 0 ? "none" : String(next) + " min"
+        let tip: String = hasLen ? "Length: " + String(t.minutes) + " min · click for " + nextText
+                                 : "No length · click to set one (" + String(Planner.defaultMinutes) + " min is assumed)"
+        return Text(label).font(m.font(10.5)).foregroundColor(color)
+            .padding(.trailing, 2)
+            .contentShape(Rectangle())
+            .onTapGesture { model.stepLength(t) }
+            .help(tip)
     }
 }
 
