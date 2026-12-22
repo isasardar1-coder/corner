@@ -609,28 +609,41 @@ struct NeedPanel: View {
     let e: EnergyDay
 
     var body: some View {
-        let d = AppModel.durShort
-        let cur: Double = e.need
         CardBox(surface: .field) {
             Caps(text: "Your sleep need").padding(.bottom, 8)
-            if let h = model.needHint {
-                if h.need > 0 {
-                    Text("About " + d(h.need) + " a night, likely between " + d(h.low) + " and " + d(h.high) + ".")
-                        .font(m.font(12.5, true)).foregroundColor(T.text).fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
-                    NeedLine(h: h, cur: cur)
-                    Text("The dot is the estimate, the upright line is your setting (" + d(cur) + ").")
-                        .font(m.font(10.5)).foregroundColor(T.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 5).padding(.bottom, 8)
-                }
-                Text(h.status).font(m.font(11.5)).foregroundColor(T.muted).fixedSize(horizontal: false, vertical: true)
-                if h.ready && abs(h.need - cur) > 0.01 {
-                    Btn(text: "Use " + d(h.need), kind: 0, on: 1) {
-                        Settings.set("SleepNeed", h.need); Settings.set("NeedDeclined", 0); Settings.set("NeedDeclinedOn", 0)
-                        model.refreshEnergy(opening: false)
-                    }
-                    .padding(.top, 9)
-                }
+            if let h = model.needHint { inside(h) }
+        }
+    }
+
+    func inside(_ h: NeedEstimate.Result) -> some View {
+        let offer: Bool = h.ready && abs(h.need - e.need) > 0.01
+        return VStack(alignment: .leading, spacing: 0) {
+            if h.need > 0 { figure(h) }
+            Text(h.status).font(m.font(11.5)).foregroundColor(T.muted).fixedSize(horizontal: false, vertical: true)
+            if offer {
+                Btn(text: "Use " + AppModel.durShort(h.need), kind: 0, on: 1) { use(h.need) }.padding(.top, 9)
             }
         }
+    }
+
+    func figure(_ h: NeedEstimate.Result) -> some View {
+        let low: String = AppModel.durShort(h.low)
+        let high: String = AppModel.durShort(h.high)
+        let head: String = "About " + AppModel.durShort(h.need) + " a night, likely between " + low + " and " + high + "."
+        let foot: String = "The dot is the estimate, the upright line is your setting (" + AppModel.durShort(e.need) + ")."
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(head).font(m.font(12.5, true)).foregroundColor(T.text).fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
+            NeedLine(h: h, cur: e.need)
+            Text(foot).font(m.font(10.5)).foregroundColor(T.muted).fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 5).padding(.bottom, 8)
+        }
+    }
+
+    func use(_ need: Double) {
+        Settings.set("SleepNeed", need)
+        Settings.set("NeedDeclined", 0)
+        Settings.set("NeedDeclinedOn", 0)
+        model.refreshEnergy(opening: false)
     }
 }
 
@@ -642,16 +655,23 @@ struct NeedLine: View {
 
     var body: some View {
         GeometryReader { g in
-            let w: CGFloat = g.size.width
-            ZStack(alignment: .topLeading) {
-                Capsule().fill(T.ctl).frame(width: w, height: 4).offset(y: 5)
-                Capsule().fill(T.strong).opacity(0.45).frame(width: max(4, x(h.high, w) - x(h.low, w)), height: 8).offset(x: x(h.low, w), y: 3)
-                Rectangle().fill(T.text).frame(width: 2, height: 14).offset(x: x(cur, w) - 1)
-                Circle().fill(T.strong).frame(width: 10, height: 10).offset(x: x(h.need, w) - 5, y: 2)
-                ForEach(6..<11, id: \.self) { v in hour(v, w) }
-            }
+            marks(g.size.width)
         }
         .frame(height: 28)
+    }
+
+    func marks(_ w: CGFloat) -> some View {
+        let x0: CGFloat = x(h.low, w)
+        let long: CGFloat = max(4, x(h.high, w) - x0)
+        let dot: CGFloat = x(h.need, w) - 5
+        let tick: CGFloat = x(cur, w) - 1
+        return ZStack(alignment: .topLeading) {
+            Capsule().fill(T.ctl).frame(width: w, height: 4).offset(y: 5)
+            Capsule().fill(T.strong).opacity(0.45).frame(width: long, height: 8).offset(x: x0, y: 3)
+            Rectangle().fill(T.text).frame(width: 2, height: 14).offset(x: tick)
+            Circle().fill(T.strong).frame(width: 10, height: 10).offset(x: dot, y: 2)
+            ForEach(6..<11, id: \.self) { v in hour(v, w) }
+        }
     }
 
     func x(_ v: Double, _ w: CGFloat) -> CGFloat { return CGFloat((max(6, min(10, v)) - 6) / 4) * w }

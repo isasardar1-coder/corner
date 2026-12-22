@@ -26,7 +26,7 @@ Windows, or right-click the tray icon.
 EACH DAY
 
 - In the morning it asks how you slept, and draws your energy for the day.
-- Add tasks with an effort level and a length, e.g.  Write report !high 45m
+- Add tasks with an energy level and a length: press the buttons, or type  Write report !high 45m
   (!low, !med, !high; 20m, 1h ...).
 - Routines (in the energy view): your daily things. Press "Add to today" to
   send them to your tasks.
