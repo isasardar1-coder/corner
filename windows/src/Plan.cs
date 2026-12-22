@@ -27,6 +27,9 @@ namespace Corner
         // too likely to be something else)
         static readonly Regex LenRx = new Regex(@"(?<!\bin)(?:^|\s)(\d{1,3}(?:\.\d)?)(?:(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)|\s(min|mins|minute|minutes|hr|hrs|hour|hours))(?=\s|$)", Opt);
 
+        // hours and minutes together: "1h30", "1h30m", "1h 30m", "1h 30 min"
+        static readonly Regex LongRx = new Regex(@"(?<!\bin)(?:^|\s)(\d{1,2})h(?:(\d{2})m?|\s(\d{1,2})(?:m|\s?(?:min|mins|minute|minutes)))(?=\s|$)", Opt);
+
         /// "high" / "medium" / "low" / null. Also understands the short forms and the older deep/light.
         public static string Level(string s)
         {
@@ -42,13 +45,11 @@ namespace Corner
         public static string Short(string level) { return level == "medium" ? "med" : level; }
         public static string Len(int minutes) { return minutes % 60 == 0 ? minutes / 60 + "h" : minutes + "m"; }
 
-        /// The lengths a click steps through on a task row: 15, 30, 45, 60, 90, then back to none (0).
-        /// A length typed in the title goes up to the next step above it, so nothing typed is skipped over.
-        public static readonly int[] LenSteps = { 15, 30, 45, 60, 90 };
-        public static int NextLen(int minutes)
+        /// The text without its energy tag (or without its length); everything else as it was typed.
+        public static string Drop(string text, bool energyTag)
         {
-            foreach (int s in LenSteps) if (minutes < s) return s;
-            return 0;
+            string s = energyTag ? EnergyRx.Replace(text ?? "", " ") : (LongRx.IsMatch(text ?? "") ? LongRx : LenRx).Replace(text ?? "", " ", 1);
+            return Regex.Replace(s, @" {2,}", " ").TrimStart();
         }
 
         public static string Extract(string text, out string energy, out int minutes)
@@ -66,8 +67,13 @@ namespace Corner
             if (m.Success) { en = Level(m.Groups[1].Value); s = EnergyRx.Replace(s, " "); }
             m = KindRx.Match(s);
             if (m.Success) { kd = char.ToLowerInvariant(m.Groups[1].Value[0]) == 'p' ? "physical" : "mental"; s = KindRx.Replace(s, " "); }
-            m = LenRx.Match(s);
+            m = LongRx.Match(s);
             if (m.Success)
+            {
+                mins = int.Parse(m.Groups[1].Value) * 60 + int.Parse(m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value);
+                if (mins < 1 || mins > 600) mins = 0; else s = LongRx.Replace(s, " ", 1);
+            }
+            else if ((m = LenRx.Match(s)).Success)
             {
                 double n = double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
                 string unit = m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
@@ -323,6 +329,8 @@ namespace Corner
             if (e.Peak2 != null) { fill(zone, e.Peak2.From, e.Peak2.To, 1); fill(peakNo, e.Peak2.From, e.Peak2.To, 2); }
             if (e.Dip != null) fill(zone, e.Dip.From, e.Dip.To, 2);
             foreach (var nap in e.Naps) for (int i = idx(nap.From); i < idx(nap.To); i++) taken[i] = true; // never inside a logged sleep period
+            foreach (var b in FixedBlocks.Between(e.Wake, e.Bed))                                          // never inside a shift or fixed block (Shifts.cs),
+                for (int i = idx(b.From); i < idx(b.To.AddMinutes(GapMinutes)); i++) taken[i] = true;         // and a few minutes' room after it
             foreach (var t in tasks)
             {   // tasks with a time you set yourself keep their slot
                 var d = t.DueAt;
@@ -518,19 +526,6 @@ namespace Corner
         {
             TimeSpan t; string s = Environment.GetEnvironmentVariable("CORNER_NOW");
             return s != null && TimeSpan.TryParse(s, CultureInfo.InvariantCulture, out t) ? DateTime.Today + t : DateTime.Now;
-        }
-
-        void UpdateInputPreview()
-        {
-            string en, kind, title; int mins; DateTime due; bool ht;
-            string text = TaskTags.Extract(input.Text, out en, out mins, out kind);
-            var parts = new List<string>();
-            if (en != null) parts.Add(TaskTags.Short(en));
-            if (kind == "physical") parts.Add("phys");
-            if (mins > 0) parts.Add(TaskTags.Len(mins));
-            if (When.Parse(text, out title, out due, out ht)) parts.Add(When.Label(due, ht));
-            inputPreview.Text = string.Join(" · ", parts);
-            inputChip.Visibility = parts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
 

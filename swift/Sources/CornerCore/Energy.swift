@@ -70,6 +70,8 @@ public enum EnergyModel {
     public static let tuneApart: Double = 30         // minutes a peak and the dip are kept apart, at the least
     public static let minDay: Double = 10            // plausible hours awake; outside this, bedtime = wake + 24 - need
     public static let maxDay: Double = 20
+    public static let bedNights = 5                 // tonight's bedtime is the middle one of the last bedNights entered, none older than bedDays
+    public static let bedDays = 14
 
     // --- naps
     public static let napShortMax: Double = 30          // minutes; a nap longer than this leaves a heavier groggy stretch
@@ -102,9 +104,33 @@ public enum EnergyModel {
         return min(max(0, hours), debtCap) / debtCap // debt as a part of DebtCap, 0 to 1
     }
 
+    /// When you are likely to fall asleep tonight, as a time of day: the middle one of your last bedNights bedtimes. Last night
+    /// alone is a poor guide: one late night would move the whole evening of the next day. After a night shift the last
+    /// sleep is kept (its bedtime is handled in build), and sleep after night shifts is not counted as usual.
+    static func usualBed(_ valid: [Night], _ last: Night) -> TimeInterval {
+        let own: TimeInterval = last.asleepAt.timeOfDay
+        if FixedBlocks.nightBefore(last.wokeAt) != nil { return own }
+        let since: Date = last.wokeAt.addingDays(-bedDays)
+        var beds: [Double] = [] // hours from the midnight before waking; minus is the evening before
+        for x in valid {
+            let up: Date = x.wokeAt
+            if x.assumed || up <= since || FixedBlocks.nightBefore(up) != nil { continue }
+            beds.append(x.asleepAt.timeIntervalSince(up.dateOnly) / 3600)
+        }
+        if beds.count > bedNights { beds.removeFirst(beds.count - bedNights) }
+        if beds.isEmpty { return own }
+        beds.sort()
+        let half: Int = beds.count / 2
+        let mid: Double = beds.count % 2 == 1 ? beds[half] : (beds[half - 1] + beds[half]) / 2
+        let hour: Double = (mid.truncatingRemainder(dividingBy: 24) + 24).truncatingRemainder(dividingBy: 24)
+        return NetFormat.round(hour * 60).truncatingRemainder(dividingBy: 1440) * 60
+    }
+
     /// The day's curve from the sleep log. Nil when no valid night ends on or before `day`.
-    /// `correction` (from Tuning, by hours since waking) is read at each peak and at the dip, and eased between them (reshape).
-    public static func build(_ nights: [Night]?, need: Double, day dayIn: Date, correction: ((Double) -> Double)? = nil) -> EnergyDay? {
+    /// `correction` (by hours since waking) is read at each peak and at the dip, and eased between them (reshape).
+    /// `tuned`: gives the correction for a day that starts at a given wake-up (Tuning.active).
+    public static func build(_ nights: [Night]?, need: Double, day dayIn: Date, correction: ((Double) -> Double)? = nil,
+                             tuned: ((Date) -> (Double) -> Double)? = nil) -> EnergyDay? {
         let day = dayIn.dateOnly
         let candidates = (nights ?? []).filter { $0.valid && $0.wokeAt.dateOnly <= day }
         let valid = stableSorted(candidates) { $0.wokeAt < $1.wokeAt }
@@ -121,20 +147,60 @@ public enum EnergyModel {
 
         // The rhythm is anchored to your usual wake time (the median of the earlier nights), so on a normal
         // night the dip sits near 14:30. Waking later or earlier than usual moves it part of the way.
-        let earlier = recent.filter { $0 !== last }.map { $0.wokeAt.timeOfDay / 3600 }.sorted()
+        // Sleep after a night shift is not "usual": those wake-ups are left out of the median (Shifts.swift).
+        let dayNights: [Night] = recent.filter { $0 !== last && FixedBlocks.nightBefore($0.wokeAt) == nil }
+        let earlier: [Double] = dayNights.map { $0.wokeAt.timeOfDay / 3600 }.sorted()
         let lastWakeHour = last.wokeAt.timeOfDay / 3600
         let usualWake = earlier.count > 0 ? earlier[earlier.count / 2] : lastWakeHour
-        let shift = max(-shiftMax, min(shiftMax, (lastWakeHour - usualWake) * wakeShift))
+        // After a run of night shifts the rhythm may follow you further, a little more for each night in a row.
+        let nightsInRow: Int = FixedBlocks.nightsInARow(day.atTimeOfDay(last.wokeAt.timeOfDay))
+        var most: Double = shiftMax
+        if nightsInRow > 0 {
+            let follow: Double = shiftMax + FixedBlocks.nightAdaptPerNight * Double(nightsInRow)
+            most = max(shiftMax, min(FixedBlocks.nightAdaptMax, follow))
+        }
+        let shift: Double = max(-most, min(most, (lastWakeHour - usualWake) * wakeShift))
 
         let e = EnergyDay()
         e.last = last
         e.need = need
         e.debtLogged = logged
         e.wake = day.atTimeOfDay(last.wokeAt.timeOfDay)
-        e.bed = day.atTimeOfDay(last.asleepAt.timeOfDay)
+        e.nightsInRow = nightsInRow
+        e.bed = day.atTimeOfDay(usualBed(valid, last))
         if e.bed <= e.wake { e.bed = e.bed.addingDays(1) }
         var span = e.bed.timeIntervalSince(e.wake) / 3600
-        if span < minDay || span > maxDay { e.bed = e.wake.addingHours(24 - need); span = 24 - need }
+        if nightsInRow > 0 {
+            // a day after a night shift: bedtime is your usual bedtime on a day schedule, not the morning you went to sleep
+            let beds: [Double] = dayNights.map { (n: Night) -> Double in
+                let h: Double = n.asleepAt.timeOfDay / 3600
+                return h < 12 ? h + 24 : h
+            }.sorted()
+            if beds.count > 0 {
+                var usual: Date = e.wake.dateOnly.addingHours(beds[beds.count / 2])
+                while usual < e.wake.addingHours(FixedBlocks.recoveryMinDay) { usual = usual.addingDays(1) }
+                let long: Double = usual.timeIntervalSince(e.wake) / 3600
+                if long <= maxDay { e.bed = usual; span = long }
+            }
+            if span > maxDay { e.bed = e.wake.addingHours(24 - need); span = 24 - need }
+        } else if span < minDay || span > maxDay {
+            e.bed = e.wake.addingHours(24 - need)
+            span = 24 - need
+        }
+        // A shift that starts in this waking day and runs past bedtime keeps you up: bed is a little after it ends.
+        let wakeAt: Date = e.wake
+        let bedAt: Date = e.bed
+        var lateEnd: Date? = nil
+        for x in FixedBlocks.between(wakeAt, bedAt.addingHours(FixedBlocks.maxShiftDay)) where x.shift {
+            if x.from < wakeAt.addingHours(-1) || x.from >= bedAt || x.to <= bedAt.addingMinutes(-60) { continue }
+            if let l = lateEnd, l >= x.to { continue }
+            lateEnd = x.to
+        }
+        if let end = lateEnd {
+            e.bed = min(end.addingMinutes(FixedBlocks.afterShiftMin), wakeAt.addingHours(FixedBlocks.maxShiftDay))
+            span = e.bed.timeIntervalSince(wakeAt) / 3600
+            e.shiftBed = true
+        }
 
         // today's naps (only when last night's record is today's)
         if last.wokeAt.dateOnly == day {
@@ -221,7 +287,8 @@ public enum EnergyModel {
         // What the check-ins taught (Checks.swift): each peak and the dip is lifted or lowered by one amount, eased from
         // one to the next, and moved earlier or later to where the check-ins put it. A hump stays one even hump,
         // and no check-in can put a bump of its own on a slope.
-        let fit: [Double] = reshape(plain, correction, dt)
+        let taught: ((Double) -> Double)? = tuned == nil ? correction : tuned?(e.wake)
+        let fit: [Double] = reshape(plain, taught, dt)
         for i in 0..<nAll {
             let f: Double = fit[min(i, n - 1)] // past bedtime: as at bedtime
             e.all[i] = max(0, min(1, e.all[i] + f))
@@ -412,6 +479,8 @@ public final class EnergyDay {
     public var peak2: Zone? = nil
     public var naps: [SleepSpan] = []   // today's logged naps
     public var bedPush: Double = 0      // minutes a late nap pushes tonight's wind-down
+    public var shiftBed: Bool = false   // bedtime comes from a shift that runs late (Shifts.swift)
+    public var nightsInRow: Int = 0     // night shifts in a row just before this wake-up
 
     public init() {}
 
@@ -490,7 +559,8 @@ public final class EnergyDay {
         }
         if let p2 = peak2, now < p2.from { return "Second peak " + EnergyDay.span(p2) }
         if let p2 = peak2, now < p2.to { return "Second peak until " + EnergyDay.clock(p2.to) }
-        return now < bed ? "Winding down · bed around " + EnergyDay.clock(bed) : "Past bedtime"
+        if now >= bed { return "Past bedtime" }
+        return (shiftBed ? "Shift" : "Winding down") + " · bed around " + EnergyDay.clock(bed)
     }
 }
 
@@ -538,6 +608,9 @@ public final class Night: Codable {
     // Both left out of the file when not used, so a night with one period is written exactly as before.
     public var periods: [SleepSpan]?   // every period, only when the night was split
     public var naps: [SleepSpan]?      // naps taken during the day this night leads into
+    public var wokeBy: Int = 0         // what ended the sleep, if the check-in said: bySelf, woken, or 0 (used by the sleep need, Need.swift)
+    public static let bySelf = 1       // woke by yourself
+    public static let woken = 2        // an alarm or something else woke you
 
     public init(asleep: String, woke: String, assumed: Bool = false, periods: [SleepSpan]? = nil, naps: [SleepSpan]? = nil) {
         self.asleep = asleep
@@ -547,7 +620,7 @@ public final class Night: Codable {
         self.naps = naps
     }
 
-    enum CodingKeys: String, CodingKey { case Asleep, Woke, Assumed, Periods, Naps }
+    enum CodingKeys: String, CodingKey { case Asleep, Woke, Assumed, Periods, Naps, WokeBy }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -556,6 +629,7 @@ public final class Night: Codable {
         assumed = try c.decodeIfPresent(Bool.self, forKey: .Assumed) ?? false
         if let ps = try c.decodeIfPresent([SleepSpan?].self, forKey: .Periods) { periods = ps.compactMap { $0 } } else { periods = nil }
         if let ns = try c.decodeIfPresent([SleepSpan?].self, forKey: .Naps) { naps = ns.compactMap { $0 } } else { naps = nil }
+        wokeBy = try c.decodeIfPresent(Int.self, forKey: .WokeBy) ?? 0
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -565,6 +639,7 @@ public final class Night: Codable {
         if let ps = periods { try c.encode(ps, forKey: .Periods) }
         if let ns = naps { try c.encode(ns, forKey: .Naps) }
         try c.encode(woke, forKey: .Woke)
+        if wokeBy != 0 { try c.encode(wokeBy, forKey: .WokeBy) }
     }
 
     public static let fmt = "yyyy-MM-ddTHH:mm"
@@ -661,8 +736,12 @@ public enum SleepLog {
     public static var data = SleepData()
     static var file: String { return Store.path("sleep.json") }
 
-    /// The day as Corner counts it: before 04:00 it is still yesterday.
-    public static func today(_ now: Date) -> Date { return now.addingHours(-dayStartsAt).dateOnly }
+    /// The day as Corner counts it: before 04:00 it is still yesterday, and while a shift that started on an earlier day is
+    /// running (or ended less than two hours ago) it is still the day that shift started (Shifts.swift).
+    public static func today(_ now: Date) -> Date {
+        let plain: Date = now.addingHours(-dayStartsAt).dateOnly
+        return FixedBlocks.shiftDay(now, plain) ?? plain
+    }
 
     public static func load() {
         if !FileManager.default.fileExists(atPath: file) { return }

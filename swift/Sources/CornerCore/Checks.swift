@@ -83,71 +83,77 @@ public enum Feedback {
 
 // ---------------------------------------------------------------- tuning the curve from the check-ins
 
-/// Learns where the model is regularly too high or too low for you, by time since waking,
-/// and returns a small correction. The curve takes it at each peak and at the dip only, and eases between them,
-/// so it stays smooth (EnergyModel.reshape in Energy.swift). Nothing is changed until there are enough check-ins.
+/// The curve's tuning: the fit of your check-ins (Personal.swift), kept until something it was made from changes. The curve
+/// takes the correction at each peak and at the dip only, and eases between them, so it stays smooth
+/// (EnergyModel.reshape in Energy.swift). Nothing is changed until there are enough check-ins.
 public enum Tuning {
-    public static let minRatings = 12             // check-ins needed before any correction is applied
+    public static let minRatings = 5              // check-ins needed before the curve and the percentage follow them
     public static let windowDays = 60             // only check-ins from the last this-many days are used
-    public static let sigma: Double = 1.25        // hours; how far one check-in's influence spreads along the day (a peak or the dip is a few hours wide)
-    public static let shrink: Double = 1.5        // caution: a spot needs about this many nearby check-ins before it moves half way
-    public static let minCorrelation: Double = 0.3 // below this your scores do not track the model enough to fit a slope
-    public static let maxShift: Double = 0.15     // the most the curve may be moved at any point
-    public static let minSpread: Double = 0.05    // if all your scores are nearly the same there is nothing to learn
+    public static let maxShift: Double = 0.20     // the most the curve may be moved at any point (the curve spans roughly 0.3)
 
     public static var count = 0                   // check-ins available for tuning
 
-    public static func build(_ all: [Feedback.Entry], _ now: Date) -> ((Double) -> Double)? {
-        let window = Double(windowDays)
-        let r = all.filter { $0.score > 0 && $0.predicted > 0 && now.timeIntervalSince($0.at) / 86400 <= window }
-        count = r.count
-        if r.count < minRatings { return nil }
+    static var fit: Personal.Fit? = nil           // the fit in use, and what it was made from
+    static var made: Int? = nil
+    static var days: [Date: EnergyDay?] = [:]     // the model's curve for each day with check-ins, while the sleep log and the need stay the same
+    static var daysOf: Int? = nil
 
-        // Scores (1-10) and the model (0-1) are on different scales: line them up by their averages and spreads.
-        let s = r.map { Double($0.score - 1) / 9.0 }
-        let p = r.map { $0.predicted }
-        var ms = 0.0
-        for v in s { ms += v }
-        ms /= Double(s.count)
-        var mp = 0.0
-        for v in p { mp += v }
-        mp /= Double(p.count)
-        var ss = 0.0
-        for v in s { ss += (v - ms) * (v - ms) }
-        var sp = 0.0
-        for v in p { sp += (v - mp) * (v - mp) }
-        let sds = sqrt(ss / Double(s.count))
-        let sdp = sqrt(sp / Double(p.count))
-        if sds < minSpread || sdp < 1e-6 { return nil }
-        // score units per model unit: the fitted slope when your scores track the model at all, else the ratio of spreads
-        var cov = 0.0
-        for i in 0..<s.count { cov += (s[i] - ms) * (p[i] - mp) }
-        cov /= Double(s.count)
-        let corr = cov / (sds * sdp)
-        let scale = max(0.5, min(4, corr > minCorrelation ? cov / (sdp * sdp) : sds / sdp))
-
-        let hours = r.map { $0.sinceWake }
-        var miss = [Double](repeating: 0, count: r.count) // how far the model was off, in the model's own units
-        for i in 0..<miss.count { miss[i] = (s[i] - ms) / scale - (p[i] - mp) }
-        let sg = sigma
-        let sh = shrink
-        let cap = maxShift
-
-        return { t in
-            var w = 0.0
-            var sum = 0.0
-            for i in 0..<miss.count {
-                let k = exp(-(t - hours[i]) * (t - hours[i]) / (2 * sg * sg))
-                w += k
-                sum += k * miss[i]
-            }
-            return max(-cap, min(cap, sum / (w + sh)))
+    /// A mark that changes when any night does.
+    static func mark(nights: [Night]) -> Int {
+        var h = Hasher()
+        for n in nights {
+            h.combine(n.asleep); h.combine(n.woke); h.combine(n.assumed); h.combine(n.wokeBy)
+            for p in n.periods ?? [] { h.combine(p.asleep); h.combine(p.woke) }
+            h.combine(n.naps?.count ?? 0)
+            for p in n.naps ?? [] { h.combine(p.asleep); h.combine(p.woke) }
         }
+        return h.finalize()
     }
 
-    /// The correction in use right now, or nil ("Tune" = 0 in settings.json switches it off).
-    public static func active(_ now: Date) -> ((Double) -> Double)? {
-        let fit = build(Feedback.read(), now)
-        return Settings.get("Tune", 1) > 0.5 ? fit : nil
+    /// The same for the check-ins.
+    static func mark(checks: [Feedback.Entry]) -> Int {
+        var h = Hasher()
+        for x in checks { h.combine(x.at); h.combine(x.score) }
+        return h.finalize()
+    }
+
+    /// The same for the shifts, which move bedtimes and the rhythm.
+    static func mark(blocks: [FixedBlock]) -> Int {
+        var h = Hasher()
+        for b in blocks where b.shift { h.combine(b.days); h.combine(b.start); h.combine(b.end) }
+        return h.finalize()
+    }
+
+    /// The fit of your check-ins as of now, or nil while there are too few.
+    public static func current(_ now: Date) -> Personal.Fit? {
+        let all: [Feedback.Entry] = Feedback.read()
+        let nights: [Night] = SleepLog.data.nights
+        let need: Double = Settings.get("SleepNeed", EnergyModel.defaultNeed)
+        var hs = Hasher()
+        hs.combine(mark(nights: nights))
+        hs.combine(mark(blocks: FixedBlocks.all))
+        hs.combine(need)
+        let sleep: Int = hs.finalize()
+        var hf = Hasher()
+        hf.combine(sleep)
+        hf.combine(mark(checks: all))
+        hf.combine(SleepLog.today(now))
+        let from: Int = hf.finalize()
+        if sleep != daysOf { days = [:]; daysOf = sleep }
+        if from != made {
+            let obs: [Personal.Obs] = Personal.observe(all, nights, need, now, &days)
+            count = obs.count
+            fit = obs.count < minRatings ? nil : Personal.learn(obs)
+            made = from
+        }
+        return fit
+    }
+
+    public static var on: Bool { return Settings.get("Tune", 1) > 0.5 } // "Tune" = 0 in settings.json switches it off
+
+    /// The correction for a day that starts at a given wake-up, or nil.
+    public static func active(_ now: Date) -> ((Date) -> (Double) -> Double)? {
+        guard let f = current(now), on else { return nil }
+        return { (wake: Date) -> (Double) -> Double in f.correction(wake) }
     }
 }

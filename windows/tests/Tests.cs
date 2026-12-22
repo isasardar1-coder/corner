@@ -69,62 +69,65 @@ namespace CornerTests
 
         static double Gauss(Random r) { return Math.Sqrt(-2 * Math.Log(1 - r.NextDouble())) * Math.Cos(2 * Math.PI * r.NextDouble()); }
 
-        /// A made-up person whose true need is known: each day's scores drop by `perHour` points for every hour their recent
-        /// sleep falls short of it. `lastNightOnly`: the drop follows last night alone instead of the last three nights.
-        static void Sleeper(Random rng, DateTime day, double trueNeed, int days, double sleepMean, double sleepSd, double perHour, double noise, bool lastNightOnly, out List<Night> nights, out List<Feedback.Entry> checks, int perDay = 0)
+        /// A made-up person whose true need is known. A night they wake from by themselves lasts about that long, longer when recent
+        /// nights were short (`rebound` hours per hour) and shorter after a late bedtime; on the other days an alarm at about the same
+        /// clock time ends it first. `alarmDays`: share of days with an alarm. `marked`: share of nights where the check-in said which.
+        /// Scores drop by `perHour` points for every hour recent sleep falls short of the need.
+        static void Sleeper(Random rng, DateTime day, double trueNeed, int days, double alarmDays, double alarmAt, double marked, double perHour, out List<Night> nights, out List<Feedback.Entry> checks, double looseAlarm = 0.3)
         {
-            nights = new List<Night>(); checks = new List<Feedback.Entry>();
-            var lens = new List<double>();
+            nights = new List<Night>(); checks = new List<Feedback.Entry>(); var lens = new List<double>();
+            double rebound = 0.2 + 1.6 * rng.NextDouble(), spread = 0.4 + 0.55 * rng.NextDouble(), late = 0.6 * rng.NextDouble();
+            double bedMean = alarmAt - trueNeed - 0.2 + 1.7 * rng.NextDouble(), bedSd = 0.4 + 0.6 * rng.NextDouble();
             for (int i = days - 1; i >= 0; i--)
             {
-                double len = Math.Max(4.5, Math.Min(10.5, sleepMean + sleepSd * Gauss(rng)));
-                var wake = day.AddDays(-i).AddHours(7).AddMinutes(Math.Round(20 * Gauss(rng)));
-                nights.Add(Night.Make(wake.AddMinutes(-Math.Round(len * 60)), wake, false));
-                lens.Add(nights[nights.Count - 1].Hours);
-                int k = lens.Count - 1;
-                double recent = lastNightOnly || k < 2 ? lens[k] : 0.5 * lens[k] + 0.3 * lens[k - 1] + 0.2 * lens[k - 2];
-                double drop = perHour * Math.Max(0, trueNeed - recent);
-                int count = perDay > 0 ? perDay : 3 + rng.Next(3);
-                for (int c = 0; c < count; c++)
+                double bed = bedMean + bedSd * Gauss(rng), sum = 0, w = 0;
+                for (int j = 1; j <= Math.Min(14, lens.Count); j++) { double q = Math.Exp(-j / 4.0); sum += q * lens[lens.Count - j]; w += q; }
+                double recent = w > 0 ? sum / w : trueNeed - 0.5;
+                double len = trueNeed + rebound * Math.Max(0, Math.Min(2, trueNeed - recent)) - late * (bed - bedMean) + spread * Gauss(rng); int by = Night.Self;
+                if (rng.NextDouble() < alarmDays) { double cut = alarmAt + looseAlarm * Gauss(rng) - bed; if (cut < len) { len = cut; by = Night.Woken; } }
+                len = Math.Max(3.5, Math.Min(11.5, len)); lens.Add(len);
+                var from = day.AddDays(-i).AddMinutes(Math.Round(bed * 60)); var n = Night.Make(from, from.AddMinutes(Math.Round(len * 60)), false);
+                if (n.WokeAt.Date != day.AddDays(-i)) continue;
+                if (rng.NextDouble() < marked) n.WokeBy = by;
+                nights.Add(n);
+                int k = lens.Count - 1; double felt = k < 2 ? len : 0.5 * lens[k] + 0.3 * lens[k - 1] + 0.2 * lens[k - 2];
+                for (int c = 0; c < 3; c++)
                 {
                     double t = 1 + rng.NextDouble() * 13;
-                    double usual = 6.8 + 1.3 * Math.Cos(2 * Math.PI * (t - 3) / 12) - 0.08 * t; // a morning peak, an afternoon dip, an evening rise
-                    int score = (int)Math.Max(1, Math.Min(10, Math.Round(usual - drop + noise * Gauss(rng))));
-                    checks.Add(new Feedback.Entry { At = wake.AddHours(t), Score = score, Predicted = 0.5, SinceWake = t });
+                    double usual = 7.2 + 1.3 * Math.Cos(2 * Math.PI * (t - 3) / 12) - 0.08 * t; // a morning peak, an afternoon dip, an evening rise
+                    checks.Add(new Feedback.Entry { At = n.WokeAt.AddHours(t), Score = (int)Math.Max(1, Math.Min(10, Math.Round(usual - perHour * Math.Max(0, trueNeed - felt) + Gauss(rng)))), Predicted = 0.5, SinceWake = t });
                 }
             }
         }
 
         static void Sim()
         {
-            var day = new DateTime(2026, 11, 21); var now = day.AddHours(23);
-            Console.WriteLine("Sleep-need estimate on simulated sleepers (300 each). ready = a figure was suggested; of those: average error, share within 30 min, share off by more than 45 min.");
-            Action<string, double, int, double, double, double, double, bool> run = (name, trueNeed, days, mean, sd, perHour, noise, lastOnly) =>
+            var day = new DateTime(2026, 11, 21); var now = day.AddHours(23); const int People = 200;
+            Console.WriteLine("Sleep-need estimate on made-up sleepers (" + People + " each, needs spread around 8h12). miss = average distance of the figure from the truth; range = how often the likely range holds it (80% is right).");
+            Action<string, double, double, double, double> run = (name, alarmDays, marked, perHour, loose) =>
             {
-                int ready = 0, close = 0, far = 0; double err = 0; var notes = new Dictionary<string, int>();
-                for (int seed = 1; seed <= 300; seed++)
+                foreach (int days in new[] { 14, 30, 60 })
                 {
-                    List<Night> n; List<Feedback.Entry> c;
-                    Sleeper(new Random(seed), day, trueNeed, days, mean, sd, perHour, noise, lastOnly, out n, out c);
-                    var r = NeedEstimate.Build(n, c, now);
-                    if (!r.Ready) { string key = r.Note.Substring(0, Math.Min(34, r.Note.Length)); int v; notes.TryGetValue(key, out v); notes[key] = v + 1; continue; }
-                    ready++; double e = Math.Abs(r.Need - Math.Max(NeedEstimate.Floor, trueNeed)); err += e;
-                    if (e <= 0.5 + 1e-9) close++; if (e > 0.75 + 1e-9) far++;
+                    int ready = 0, far = 0, hold = 0; double miss = 0, eight = 0, width = 0;
+                    for (int seed = 1; seed <= People; seed++)
+                    {
+                        List<Night> n; List<Feedback.Entry> c; var rng = new Random(seed * 131); double trueNeed = Math.Max(6.3, Math.Min(9.9, 8.2 + 0.75 * Gauss(rng)));
+                        Sleeper(rng, day, trueNeed, days, alarmDays, 5.5 + 3 * rng.NextDouble(), marked, perHour, out n, out c, loose);
+                        var r = NeedEstimate.Build(n, c, now); double t = Math.Max(NeedEstimate.Floor, trueNeed), e = Math.Abs(r.Need - t);
+                        miss += e; eight += Math.Abs(EnergyModel.DefaultNeed - t); width += r.High - r.Low; if (r.Low - 0.01 <= t && t <= r.High + 0.01) hold++;
+                        if (r.Ready) { ready++; if (e > 0.75) far++; }
+                    }
+                    Console.WriteLine("  " + (name + ", " + days + " days").PadRight(52) + " miss " + (miss / People * 60).ToString("0").PadLeft(2) + " min (always 8h: " + (eight / People * 60).ToString("0") + "), range " + hold * 100 / People + "%, " + (width / People * 60).ToString("0") + " min wide, suggested " + ready * 100 / People + "%, of those off by >45 min " + (ready > 0 ? far * 100 / ready : 0) + "%");
                 }
-                Console.WriteLine("  " + name.PadRight(46) + " ready " + (ready * 100 / 300).ToString().PadLeft(3) + "%" + (ready > 0 ? "  avg error " + (err / ready * 60).ToString("0") + " min, within 30 min " + (close * 100 / ready) + "%, off >45 min " + (far * 100 / ready) + "%" : ""));
-                foreach (var p in notes.OrderByDescending(p => p.Value)) Console.WriteLine("        not ready " + (p.Value * 100 / 300).ToString().PadLeft(3) + "%: " + p.Key + "...");
             };
-            run("need 7h30, 14 days, varied nights", 7.5, 14, 7.3, 0.9, 1.2, 1.0, false);
-            run("need 7h30, 28 days, varied nights", 7.5, 28, 7.3, 0.9, 1.2, 1.0, false);
-            run("need 7h30, 56 days, varied nights", 7.5, 56, 7.3, 0.9, 1.2, 1.0, false);
-            run("need 7h30, 28 days, follows last night only", 7.5, 28, 7.3, 0.9, 1.2, 1.0, true);
-            run("need 7h30, 28 days, noisier scores", 7.5, 28, 7.3, 0.9, 1.2, 1.6, false);
-            run("need 7h30, 28 days, weak effect", 7.5, 28, 7.3, 0.9, 0.6, 1.0, false);
-            run("need 8h30, 28 days, sleeps 7h20 on average", 8.5, 28, 7.3, 0.9, 1.2, 1.0, false);
-            run("need 7h30, 28 days, nights all alike", 7.5, 28, 7.3, 0.3, 1.2, 1.0, false);
-            run("need 6h15 (below the floor), 28 days", 6.25, 28, 7.0, 0.9, 1.2, 1.0, false);
-            run("sleep makes no difference, 28 days", 7.5, 28, 7.3, 0.9, 0.0, 1.0, false);
-            run("sleep makes no difference, 56 days", 7.5, 56, 7.3, 0.9, 0.0, 1.0, false);
+            run("alarm 5 days in 7, marked", 5 / 7.0, 1, 0, 0.3);
+            run("alarm 5 days in 7, not marked", 5 / 7.0, 0, 0, 0.3);
+            run("alarm every day, marked", 1, 1, 0, 0.3);
+            run("alarm every day, not marked", 1, 0, 0, 0.3);
+            run("up at about the same time every day, not marked", 1, 0, 0, 0.8);
+            run("never an alarm, marked", 0, 1, 0, 0.3);
+            run("never an alarm, not marked", 0, 0, 0, 0.3);
+            run("alarm 5 days in 7, half marked, scores follow", 5 / 7.0, 0.5, 1.2, 0.3);
         }
 
         static void Main(string[] args)
@@ -133,7 +136,7 @@ namespace CornerTests
             if (args.Length > 0 && args[0] == "seed")
             {   // fills the data folder (CORNER_DATA) with 40 days of a made-up sleeper who needs 7h30, to render the suggestion
                 List<Night> n; List<Feedback.Entry> c;
-                Sleeper(new Random(7), DateTime.Today, 7.5, 40, 7.3, 0.9, 1.5, 0.4, false, out n, out c, 5);
+                Sleeper(new Random(7), DateTime.Today, 7.5, 40, 5 / 7.0, 7, 1, 1.2, out n, out c);
                 foreach (var x in n) SleepLog.Record(x);
                 var lines = new List<string> { "time,score,predicted,hours_since_wake,active_min_today,active_min_session" };
                 lines.AddRange(c.Where(x => x.At <= DateTime.Today.AddHours(15)).Select(x => x.At.ToString("yyyy-MM-ddTHH:mm") + "," + x.Score + ",0.500," + x.SinceWake.ToString("0.00", CultureInfo.InvariantCulture) + ",0,0"));
@@ -370,7 +373,7 @@ namespace CornerTests
 
             if (real != null)
             {
-                var mine = new List<TaskItem> { Task("Writing", "high", 90), Task("VO in 11 Labs", "medium", 30), Task("Emails", "low", 20), Task("Tidy desk", null, 0) };
+                var mine = new List<TaskItem> { Task("Essay", "high", 90), Task("VO in 11 Labs", "medium", 30), Task("Emails", "low", 20), Task("Tidy desk", null, 0) };
                 var p3 = Planner.Plan(mine, real, null, real.Wake.AddMinutes(20));
                 Console.WriteLine("  real night, planned 20 min after waking; zones " + Z(real.Peak1) + " / " + Z(real.Dip) + " / " + Z(real.Peak2) + ", groggy until " + C(real.GroggyUntil));
                 PrintPlan(real, p3);
@@ -381,7 +384,7 @@ namespace CornerTests
             var rs = new List<Routine>
             {
                 new Routine { Id = "r1", Title = "Voice-over", Minutes = 20, Energy = "low", Prefer = "early" }, new Routine { Id = "r2", Title = "Transcript", Minutes = 2, Energy = "low", After = "r1" },
-                new Routine { Id = "r3", Title = "Studio start", Minutes = 15, Energy = "medium", After = "r2" }, new Routine { Id = "r5", Title = "Writing", Minutes = 90, Energy = "high" },
+                new Routine { Id = "r3", Title = "Studio start", Minutes = 15, Energy = "medium", After = "r2" }, new Routine { Id = "r5", Title = "Essay", Minutes = 90, Energy = "high" },
                 new Routine { Id = "r6", Title = "Workout", Minutes = 20, Energy = "high", Kind = "physical" }, new Routine { Id = "r7", Title = "YouTube Watch Later", Minutes = 20, Energy = "medium", Prefer = "dip" },
             };
             var rt = rs.Select(r => new TaskItem { Id = Guid.NewGuid().ToString("N"), Title = r.Title, Energy = r.Energy, Minutes = r.Minutes, Kind = r.Kind, Routine = r.Id, RoutineDay = "2026-11-21" }).ToList();
@@ -419,7 +422,7 @@ namespace CornerTests
             // a 90-minute high task planned when only part of the first peak is left: offered as two sessions, spOne per peak
             {
                 var spAt = en.Peak1.To.AddMinutes(-60); // an hour of the first peak left
-                var wr = Task("Writing", "high", 90);
+                var wr = Task("Essay", "high", 90);
                 var spOne = Planner.Propose(new List<TaskItem> { wr }, en, null, spAt, false, null);
                 Console.WriteLine("  90m high task with 60m of the first peak left: " + string.Join(", ", spOne.Select(x => x.Placed ? EnergyDay.Clock(x.Start) : "--")) + (spOne[0].CanSplit ? " (offer " + spOne[0].SplitA + "m " + EnergyDay.Clock(spOne[0].SplitAt1) + " + " + spOne[0].SplitB + "m " + EnergyDay.Clock(spOne[0].SplitAt2) + ")" : ""));
                 Check("split: offered when one session misses the first peak", spOne.Count == 1 && spOne[0].CanSplit && spOne[0].SplitA + spOne[0].SplitB == 90 && spOne[0].SplitA >= Planner.MinSession && spOne[0].SplitB >= Planner.MinSession);
@@ -429,9 +432,9 @@ namespace CornerTests
                     && s1.Start >= spAt && s1.Start >= en.Peak1.From && s1.Start.AddMinutes(s1.Minutes) <= en.Peak1.To
                     && s2.Start >= en.Peak2.From && s2.Start.AddMinutes(s2.Minutes) <= en.Peak2.To && s1.Minutes + s2.Minutes == 90);
                 Check("split: as even as the peaks allow (45 + 45 here)", s1 != null && s1.Minutes == 45 && s2.Minutes == 45);
-                var spEarly = Planner.Propose(new List<TaskItem> { Task("Writing", "high", 90) }, en, null, en.Wake, false, null);
+                var spEarly = Planner.Propose(new List<TaskItem> { Task("Essay", "high", 90) }, en, null, en.Wake, false, null);
                 Check("split: not offered when the task fits wholly on the first peak", spEarly[0].Placed && !spEarly[0].CanSplit);
-                var spLate = Planner.Propose(new List<TaskItem> { Task("Writing", "high", 90) }, en, null, en.Peak1.To.AddMinutes(10), false, null);
+                var spLate = Planner.Propose(new List<TaskItem> { Task("Essay", "high", 90) }, en, null, en.Peak1.To.AddMinutes(10), false, null);
                 Check("split: not offered once the first peak is over", !spLate[0].CanSplit);
                 var shortT = Planner.Propose(new List<TaskItem> { Task("Short", "high", 50) }, en, null, spAt.AddMinutes(30), false, null);
                 Check("split: not offered for a task under two sessions' worth (" + (2 * Planner.MinSession) + "m)", !shortT[0].CanSplit);
@@ -465,9 +468,9 @@ namespace CornerTests
                 Check("re-plan: the peak ending 30 min later is a move", FeelPlan.ZonesMoved(dayA, dayC));
                 Check("re-plan: a dip that disappears is a move", FeelPlan.ZonesMoved(dayA, dayD));
                 Func<string, string, DateTime?, TaskItem> tk = (title, lvl, due) => { var t = new TaskItem { Id = title, Title = title, Energy = lvl }; if (due != null) t.SetDue(due, true); return t; };
-                var hiTasks = new List<TaskItem> { tk("Email", "low", null), tk("Writing", "high", cNow.AddHours(6)), tk("Report", "high", null) };
+                var hiTasks = new List<TaskItem> { tk("Email", "low", null), tk("Essay", "high", cNow.AddHours(6)), tk("Report", "high", null) };
                 var hiPick = FeelPlan.HighNow(hiTasks, 0.63, 30, cNow, false);
-                Check("energy now: offers the high-effort task timed later today", hiPick != null && hiPick.Title == "Writing");
+                Check("energy now: offers the high-effort task timed later today", hiPick != null && hiPick.Title == "Essay");
                 Check("energy now: no offer when you feel only a little above the counter", FeelPlan.HighNow(hiTasks, 0.63, 55, cNow, false) == null);
                 Check("energy now: no offer when you feel low", FeelPlan.HighNow(hiTasks, 0.40, 10, cNow, false) == null);
                 Check("energy now: no offer while a task timer runs", FeelPlan.HighNow(hiTasks, 0.63, 30, cNow, true) == null);
@@ -514,38 +517,88 @@ namespace CornerTests
                 Check("days.csv reads back what was written", back.Count == 1 && back[0].Done == 2 && back[0].Tasks == 5 && back[0].TotalBy[2] == 2 && back[0].HighDoneOnPeak == 1);
             }
 
+            // ------------------------------------------------------------------ 4d. your own curve, learned from the check-ins (Personal.cs)
+            Console.WriteLine("== 4d. Your own curve and percentage (Personal.cs)");
+            {
+                var pcNights = Repeat(T(23, 0), T(7, 0), 30, day); var pcNow = day.AddHours(22); var pcPlain = EnergyModel.Build(pcNights, need, day);
+                Func<Func<DateTime, double, double>, int, List<Feedback.Entry>> pcRate = (says, days) =>
+                {
+                    var l = new List<Feedback.Entry>();
+                    for (int i = days; i >= 1; i--) foreach (double t in new[] { 1.5, 4, 7, 10, 13 })
+                    { var at = day.AddDays(-i).AddHours(7 + t); double c = EnergyModel.Build(pcNights, need, day.AddDays(-i)).RawAt(at); l.Add(new Feedback.Entry { At = at, SinceWake = t, Predicted = c, Score = (int)Math.Max(1, Math.Min(10, Math.Round(says(at, c)))) }); }
+                    return l;
+                };
+                Func<List<Feedback.Entry>, Personal.Fit> pcFit = l => Personal.Learn(Personal.Observe(l, pcNights, need, pcNow));
+                Check("no check-ins: nothing learned", pcFit(new List<Feedback.Entry>()) == null);
+
+                var pcSame = pcFit(pcRate((at, c) => 7 + 9 * (c - 0.4), 20)); var pcC = pcSame.Correction(pcPlain.Wake);
+                double pcBig = Enumerable.Range(1, 30).Max(i => Math.Abs(pcC(i * 0.5)));
+                Check("scores that follow the model: the curve is left as it is, within what whole-number scores can say (half a point is 0.055)", pcBig < 0.055, "largest change " + pcBig.ToString("0.000"));
+
+                // an evening person: rates low in the morning and high in the evening
+                var pcOwl = pcFit(pcRate((at, c) => 7 + 9 * (c - 0.4) + 0.25 * (at.Hour - 14), 20)); var pcO = pcOwl.Correction(pcPlain.Wake); var pcTuned = EnergyModel.Build(pcNights, need, day, pcOwl.Correction);
+                Check("fresher in the evening than the model says: the evening is lifted against the morning", pcO(12) > pcO(2) + 0.08 && pcTuned.AllAt(day.AddHours(20)) - pcTuned.AllAt(day.AddHours(9)) > pcPlain.AllAt(day.AddHours(20)) - pcPlain.AllAt(day.AddHours(9)) + 0.05, pcO(2).ToString("0.000") + " at 2 h, " + pcO(12).ToString("0.000") + " at 12 h");
+                Check("no point moves by more than MaxShift", Enumerable.Range(0, 48).All(i => Math.Abs(pcO(i * 0.5)) <= Tuning.MaxShift + 1e-12));
+
+                // the percentage follows how high you rate yourself, which the shape of the curve cannot show
+                var pcHigh = pcFit(pcRate((at, c) => 8.5 + 6 * (c - 0.4), 20)); var pcE = EnergyModel.Build(pcNights, need, day, pcHigh.Correction); var pcAt = day.AddHours(14);
+                double pcP = Personal.Percent(pcHigh, pcE.AllAt(pcAt), pcE.Wake, pcAt, new List<Calibration.Entry>()), pcWant = (8.5 + 6 * (pcPlain.RawAt(pcAt) - 0.4) - 1) / 9;
+                Check("someone who rates themselves high all day: the percentage is what they would say", Math.Abs(pcP - pcWant) < 0.06, "shown " + (pcP * 100).ToString("0") + "%, they would say " + (pcWant * 100).ToString("0") + "%, the bare curve " + (pcE.AllAt(pcAt) * 100).ToString("0") + "%");
+                var pcTyped = new List<Calibration.Entry> { new Calibration.Entry { At = pcAt, Model = pcE.AllAt(pcAt), Felt = 0.40 } };
+                double pcT0 = Personal.Percent(pcHigh, pcE.AllAt(pcAt), pcE.Wake, pcAt, pcTyped), pcT5 = Personal.Percent(pcHigh, pcE.AllAt(pcAt), pcE.Wake, pcAt.AddDays(5), pcTyped), pcU5 = Personal.Percent(pcHigh, pcE.AllAt(pcAt), pcE.Wake, pcAt.AddDays(5), new List<Calibration.Entry>());
+                Check("40% typed in: shown close to 40% at once", Math.Abs(pcT0 - 0.40) < 0.05, (pcT0 * 100).ToString("0") + "%");
+                Check("...and forgotten five days later", Math.Abs(pcT5 - pcU5) < 0.01, (pcT5 * 100).ToString("0") + "% against " + (pcU5 * 100).ToString("0") + "%");
+
+                // tonight's bedtime: the middle of the last few, not last night's alone
+                var pcLate = Repeat(T(23, 0), T(7, 0), 14, day.AddDays(-1)); pcLate.Add(SleepLog.Build(T(2, 30), T(8, 0), day));
+                Check("one late night (02:30): tonight's bedtime is still 23:00", EnergyModel.Build(pcLate, need, day).Bed == day.AddHours(23), C(EnergyModel.Build(pcLate, need, day).Bed));
+                var pcMix = Repeat(T(23, 40), T(7, 0), 2, day.AddDays(-3)); pcMix.AddRange(Repeat(T(0, 20), T(7, 0), 3, day));
+                Check("bedtimes on both sides of midnight (23:40 and 00:20): the middle one, 00:20", EnergyModel.Build(pcMix, need, day).Bed == day.AddDays(1).AddMinutes(20), C(EnergyModel.Build(pcMix, need, day).Bed));
+            }
+
             // ------------------------------------------------------------------ 5. sleep-need suggestion
-            Console.WriteLine("== 5. Sleep-need suggestion (simulated sleepers with a known need; \"run.ps1 sim\" runs 300 of each)");
+            Console.WriteLine("== 5. Sleep-need estimate (simulated sleepers with a known need; \"run.ps1 sim\" runs 200 of each)");
             var late23 = day.AddHours(23);
-            Func<double, int, double, double, double, double, int, NeedEstimate.Result> sleeper = (trueNeed, days, mean, sd, perHour, noise, seed) =>
+            Func<int, double, int, double, double, NeedEstimate.Result> sleeper = (seed, trueNeed, days, alarmDays, marked) =>
             {
                 List<Night> n; List<Feedback.Entry> c;
-                Sleeper(new Random(seed), day, trueNeed, days, mean, sd, perHour, noise, false, out n, out c, 5);
+                Sleeper(new Random(seed), day, trueNeed, days, alarmDays, 7, marked, 0, out n, out c);
                 return NeedEstimate.Build(n, c, late23);
             };
-            var clear = sleeper(7.5, 56, 7.3, 0.9, 1.5, 0.4, 7);
-            Check("clear case (need 7h30, 56 days): suggests within 15 min, range contains 7h30", clear.Ready && Math.Abs(clear.Need - 7.5) <= 0.25 + 1e-9 && clear.Low <= 7.5 && clear.High >= 7.5, clear.Note);
-            int hit = 0, ready5 = 0;
-            for (int seed = 1; seed <= 40; seed++) { var r = sleeper(7.5, 56, 7.3, 0.9, 1.5, 0.4, seed); if (r.Ready) { ready5++; if (Math.Abs(r.Need - 7.5) <= 0.5 + 1e-9) hit++; } }
-            Check("40 clear cases: most get a figure, and every figure is within 30 min", ready5 >= 30 && hit == ready5, ready5 + " of 40 suggested, " + hit + " within 30 min");
-            var few = sleeper(7.5, 10, 7.3, 0.9, 1.5, 0.4, 7);
-            Check("10 days: nothing suggested, and it says how many days it has", !few.Ready && few.Days == 10 && few.Note.Contains("10 so far"), few.Note);
-            var flat = sleeper(7.5, 56, 7.3, 0.9, 0.0, 0.8, 7);
-            Check("scores that do not follow sleep: nothing suggested", !flat.Ready, flat.Note);
-            var under = sleeper(9.25, 56, 7.2, 0.6, 1.5, 0.4, 7);
-            Check("someone who never gets enough: no figure, told they may need more", !under.Ready && under.Note.Contains("may need more"), under.Note);
-            int lowBall = 0;
-            for (int seed = 1; seed <= 40; seed++) { var r = sleeper(6.25, 56, 7.0, 0.9, 1.5, 0.4, seed); if (r.Ready && r.Need < NeedEstimate.Floor - 1e-9) lowBall++; }
-            Check("a true need of 6h15: never suggests under the 7h floor", lowBall == 0);
+            var clear = sleeper(7, 8.5, 45, 5 / 7.0, 1);
+            Check("needs 8h30, 45 marked nights: suggests within 30 min, range contains 8h30", clear.Ready && Math.Abs(clear.Need - 8.5) <= 0.5 + 1e-9 && clear.Low <= 8.5 && clear.High >= 8.5, clear.Note);
+            foreach (double sn in new[] { 7.25, 8.0, 9.0 })
+            {
+                int snReady = 0, snFar = 0, snHold = 0; double snMiss = 0;
+                for (int seed = 1; seed <= 40; seed++) { var r = sleeper(seed, sn, 45, 5 / 7.0, 1); snMiss += Math.Abs(r.Need - sn) / 40; if (r.Low - 0.01 <= sn && sn <= r.High + 0.01) snHold++; if (r.Ready) { snReady++; if (Math.Abs(r.Need - sn) > 0.75) snFar++; } }
+                Check("40 people who need " + sn.ToString("0.00") + " h, alarm 5 days in 7, marked: most get a figure, none off by more than 45 min", snReady >= 30 && snFar == 0 && snMiss <= 0.35, snReady + " suggested, miss " + (snMiss * 60).ToString("0") + " min on average, range holds the truth for " + snHold);
+            }
+            int unReady = 0; double unMiss = 0;
+            for (int seed = 1; seed <= 40; seed++) { var r = sleeper(seed, 8.5, 45, 1, 0); if (r.Ready) unReady++; unMiss += r.Need / 40; }
+            Check("an alarm every day and nothing marked: a figure is shown but never suggested", unReady == 0 && unMiss > 7.5, "average figure " + unMiss.ToString("0.00") + " h for a need of 8.50");
             {
                 List<Night> n; List<Feedback.Entry> c;
-                Sleeper(new Random(7), day, 7.5, 56, 7.3, 0.9, 1.5, 0.4, false, out n, out c, 5);
+                Sleeper(new Random(3), day, 9, 45, 1, 6, 1, 0, out n, out c); double snAvg = n.Average(x => x.Hours); var r = NeedEstimate.Build(n, c, late23);
+                Check("always cut short by an alarm: the estimate is above what they get, not equal to it", r.Need >= snAvg + 0.25, "sleeps " + snAvg.ToString("0.00") + ", " + r.Note);
                 foreach (var x in n) x.Assumed = true;
-                Check("assumed nights (skipped mornings) are not used", NeedEstimate.Build(n, c, late23).Days == 0);
+                Check("assumed nights (skipped mornings) are not used", NeedEstimate.Build(n, c, late23).Nights == 0);
+            }
+            var few = sleeper(7, 8.5, 10, 5 / 7.0, 1);
+            Check("10 days: not suggested, and it says from how many nights", !few.Ready && few.Need > 0 && few.Nights <= 10 && few.Note.Contains("once 14 nights"), few.Note);
+            var none = NeedEstimate.Build(new List<Night>(), new List<Feedback.Entry>(), late23);
+            Check("no nights: no figure, and it says so", !none.Ready && none.Need == 0 && none.Note.Contains("None are entered"), none.Note);
+            int lowBall = 0;
+            for (int seed = 1; seed <= 40; seed++) { var r = sleeper(seed, 6.25, 45, 0, 1); if (r.Need < NeedEstimate.Floor - 1e-9 || r.Low < NeedEstimate.Floor - 1e-9) lowBall++; }
+            Check("a true need of 6h15: never says under the 7h floor", lowBall == 0);
+            {
+                var wbNight = Night.Make(day.AddHours(-1), day.AddHours(7), false);
+                Func<Night, string> wbText = x => { using (var ms = new System.IO.MemoryStream()) { new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(Night)).WriteObject(ms, x); return System.Text.Encoding.UTF8.GetString(ms.ToArray()); } };
+                bool wbPlain = !wbText(wbNight).Contains("WokeBy"); wbNight.WokeBy = Night.Woken;
+                Check("sleep.json: what woke you is written only when it was said", wbPlain && wbText(wbNight).Contains("\"WokeBy\":2"), wbText(wbNight));
             }
             // when the morning card offers the figure (NeedEstimate.ShouldOffer)
             var noToday = day.Date;
-            Check("evidence line names the days and the figure", clear.Ready && NeedEstimate.Evidence(clear).Contains(clear.Days + " days") && NeedEstimate.Evidence(clear).Contains("or more") && clear.Fresher > 0, NeedEstimate.Evidence(clear));
+            Check("evidence line names the nights and the range", clear.Ready && NeedEstimate.Evidence(clear).Contains(clear.Nights + " nights") && NeedEstimate.Evidence(clear).Contains("Likely between"), NeedEstimate.Evidence(clear));
             Check("offered when 15 min or more from the setting, never turned down", NeedEstimate.ShouldOffer(clear, clear.Need - 0.25, 0, 0, noToday));
             Check("not offered when within 15 min of the setting", !NeedEstimate.ShouldOffer(clear, clear.Need - 0.1, 0, 0, noToday));
             Check("not offered when not ready", !NeedEstimate.ShouldOffer(few, 7, 0, 0, noToday));
@@ -701,7 +754,90 @@ namespace CornerTests
             Check("pasting 1245 over a selection shows 12:45", ClockText.Shape("1245", "1245", 4, ref ctAuto) == "12:45");
             TimeSpan ctT;
             Check("12:45 as typed still reads as a time", SleepLog.TryParseClock("12:45", true, out ctT) && ctT == new TimeSpan(12, 45, 0));
-            Check("a length set by clicking steps 0 -> 15 -> 30 -> ... -> 90 -> none", TaskTags.NextLen(0) == 15 && TaskTags.NextLen(15) == 30 && TaskTags.NextLen(90) == 0 && TaskTags.NextLen(20) == 30);
+            // ---- adding a task (AddTask.cs, TaskTags)
+            Console.WriteLine();
+            Console.WriteLine("Adding a task: energy and time");
+            Check("hours and minutes as typed: 1h30, 1h30m, 1h 30m, 2h 5 min; not \"in 1h30\"",
+                lenOf("Report 1h30") == "90|Report" && lenOf("Report 1h30m") == "90|Report" && lenOf("Report 1h 30m draft") == "90|Report draft" && lenOf("Report 2h 5 min") == "125|Report" && lenOf("Report 2h 5 pages") == "120|Report 5 pages" && lenOf("Call in 1h30") == "0|Call in 1h30",
+                lenOf("Report 1h 30m draft") + " " + lenOf("Report 2h 5 min") + " " + lenOf("Call in 1h30"));
+            Check("pressing a button takes the typed tag out of the title, and only that",
+                TaskTags.Drop("Report !high 45m tomorrow", true) == "Report 45m tomorrow" && TaskTags.Drop("Report !high 45m tomorrow", false) == "Report !high tomorrow" && TaskTags.Drop("Report 1h30 ", false) == "Report " && TaskTags.Drop("Report ", false) == "Report ",
+                "[" + TaskTags.Drop("Report !high 45m tomorrow", true) + "] [" + TaskTags.Drop("Report 1h30 ", false) + "]");
+            var atTasks = new List<TaskItem> { new TaskItem { Id = "1", Title = "Water plants" }, new TaskItem { Id = "2", Title = "Essay", Energy = "high", Minutes = 90 } };
+            var atLog = new List<WorkRow>
+            {
+                new WorkRow { Title = "Water plants", Effort = "low", Planned = 30, Start = day.AddDays(-9) }, new WorkRow { Title = "water  Plants", Effort = "medium", Planned = 45, Start = day.AddDays(-2) },
+                new WorkRow { Title = "Water plants", Start = day.AddDays(-1) }, new WorkRow { Title = "Essay", Effort = "low", Planned = 15, Start = day.AddDays(-1) }, new WorkRow { Title = "Gym", Effort = "high", Kind = "physical", Planned = 60, Start = day.AddDays(-1) }
+            };
+            var atRoutines = new List<Routine> { new Routine { Title = "Stretch", Energy = "low", Minutes = 5 } };
+            Func<string, string> atWas = title => { var w = LastTime.Find(title, atTasks, atLog, atRoutines); return w == null ? "-" : w.Energy + " " + w.Minutes + (w.Kind == null ? "" : " " + w.Kind); };
+            Check("a task done before brings its latest energy and time; one in the list first, then the logs, then routines",
+                atWas("Water Plants ") == "medium 45" && atWas("essay") == "high 90" && atWas("gym") == "high 60 physical" && atWas("stretch") == "low 5", atWas("Water Plants ") + ", " + atWas("essay") + ", " + atWas("gym") + ", " + atWas("stretch"));
+            Check("a new title, part of an old one, or nothing brings nothing", atWas("Water") == "-" && atWas("Water plants again") == "-" && atWas("") == "-" && LastTime.Find("Gym", null, null, null) == null);
+            var atBig = Enumerable.Range(0, 20000).Select(n => new WorkRow { Title = "Some task number " + n % 500, Effort = "low", Planned = 30, Start = day.AddMinutes(-n) }).ToList();
+            var atWatch = System.Diagnostics.Stopwatch.StartNew(); LastTime.Find("Essay chapter 4", atTasks, atBig, atRoutines);
+            Check("looking it up stays quick while typing (20,000 rows of history)", atWatch.ElapsedMilliseconds < 60, atWatch.ElapsedMilliseconds + " ms");
+
+            // ---- shifts and fixed blocks (Shifts.cs)
+            Console.WriteLine();
+            Console.WriteLine("Shifts and fixed blocks");
+            var sbDay = new DateTime(2026, 12, 14); // a Monday
+            var sbA = new FixedBlock { Id = "a" };
+            Check("\"Clinic mon,wed 9:00-13:00\" is a weekly block, not a shift",
+                FixedBlocks.Apply(sbA, "Clinic mon,wed 9:00-13:00", sbDay) && sbA.Title == "Clinic" && sbA.Days == "mon,wed" && sbA.Start == "09:00" && sbA.End == "13:00" && !sbA.Shift, FixedBlocks.Format(sbA));
+            var sbB = new FixedBlock { Id = "b" };
+            Check("\"Night shift tomorrow 20:00-08:00\" is a shift on the next day, ending the morning after",
+                FixedBlocks.Apply(sbB, "Night shift tomorrow 20:00-08:00", sbDay) && sbB.Title == "Night shift" && sbB.Days == "2026-12-15" && sbB.Shift
+                && FixedBlocks.On(sbB, new DateTime(2026, 12, 15)).To == new DateTime(2026, 12, 16, 8, 0, 0), FixedBlocks.Format(sbB));
+            var sbC = new FixedBlock { Id = "c" };
+            Check("\"On call 2026-12-16 8:00-8:00\" is a 24-hour shift",
+                FixedBlocks.Apply(sbC, "On call 2026-12-16 8:00-8:00", sbDay) && sbC.Shift && (FixedBlocks.On(sbC, new DateTime(2026, 12, 16)).To - FixedBlocks.On(sbC, new DateTime(2026, 12, 16)).From).TotalHours == 24, FixedBlocks.Format(sbC));
+            var sbD = new FixedBlock { Id = "d" };
+            Check("\"Surgery weekdays 9-5\" reads 5 as 17:00", FixedBlocks.Apply(sbD, "Surgery weekdays 9-5", sbDay) && sbD.Start == "09:00" && sbD.End == "17:00" && sbD.Days == "weekdays", FixedBlocks.Format(sbD));
+            var sbE = new FixedBlock { Id = "e" };
+            Check("a line with no hours is refused", !FixedBlocks.Apply(sbE, "Rounds on monday", sbDay) && sbE.Title == null);
+            var sbF = new FixedBlock { Id = "f" };
+            Check("a typed line survives Format and Apply again", FixedBlocks.Apply(sbF, FixedBlocks.Format(sbB), sbDay) && sbF.Title == sbB.Title && sbF.Days == sbB.Days && sbF.Start == sbB.Start && sbF.End == sbB.End && sbF.Shift);
+
+            var sbSaved = FixedBlocks.Data;
+            var sbNight = new FixedBlock { Id = "n1", Title = "Night shift", Start = "20:00", End = "08:00", Days = "2026-12-14", Shift = true };
+            FixedBlocks.Data = new BlockData { Blocks = new List<FixedBlock>() };
+            Check("no shifts: 05:00 belongs to the new day", SleepLog.Today(sbDay.AddDays(1).AddHours(5)) == sbDay.AddDays(1));
+            FixedBlocks.Data.Blocks.Add(sbNight);
+            Check("during a night shift, 05:00 still belongs to the day the shift started", SleepLog.Today(sbDay.AddDays(1).AddHours(5)) == sbDay);
+            Check("two hours after the shift ends it is the new day", SleepLog.Today(sbDay.AddDays(1).AddHours(10.5)) == sbDay.AddDays(1));
+
+            var sbNights = Repeat(T(23, 0), T(7, 0), 7, sbDay);
+            FixedBlocks.Data.Blocks.Clear();
+            var sbPlain = EnergyModel.Build(sbNights, 8, sbDay);
+            FixedBlocks.Data.Blocks.Add(sbNight);
+            var sbFirst = EnergyModel.Build(sbNights, 8, sbDay);
+            Describe("first night shift", sbFirst);
+            Check("a night shift tonight: bed is 45 minutes after it ends (08:45), not 23:00",
+                sbPlain.Bed == sbDay.AddHours(23) && sbFirst.Bed == sbDay.AddDays(1).AddHours(8.75) && sbFirst.ShiftBed, C(sbPlain.Bed) + " -> " + sbFirst.Bed.ToString("ddd HH:mm"));
+            Check("and the curve is lowest in the small hours of the shift",
+                sbFirst.At(sbDay.AddDays(1).AddHours(5)) < sbFirst.At(sbDay.AddHours(21)) && sbFirst.At(sbDay.AddDays(1).AddHours(5)) < sbFirst.At(sbDay.AddHours(10)),
+                "21:00 " + sbFirst.At(sbDay.AddHours(21)).ToString("0.00") + ", 05:00 " + sbFirst.At(sbDay.AddDays(1).AddHours(5)).ToString("0.00"));
+            var sbAfter = new List<Night>(sbNights) { SleepLog.Build(T(9, 0), T(15, 0), sbDay.AddDays(1)) };
+            var sbOff = EnergyModel.Build(sbAfter, 8, sbDay.AddDays(1));
+            Describe("day off after it", sbOff);
+            Check("the day after a night shift, with nothing on tonight: up at 15:00, bed at the usual 23:00",
+                sbOff.Wake == sbDay.AddDays(1).AddHours(15) && sbOff.Bed == sbDay.AddDays(1).AddHours(23) && sbOff.NightsInRow == 1, sbOff.Bed.ToString("ddd HH:mm"));
+            FixedBlocks.Data.Blocks.Add(new FixedBlock { Id = "n2", Title = "Night shift", Start = "20:00", End = "08:00", Days = "2026-12-15", Shift = true });
+            var sbSecond = EnergyModel.Build(sbAfter, 8, sbDay.AddDays(1));
+            Describe("second night shift", sbSecond);
+            Check("a second night shift: bed after it ends, and the rhythm may move further than on a day schedule",
+                sbSecond.Bed == sbDay.AddDays(2).AddHours(8.75) && sbSecond.NightsInRow == 1, sbSecond.Bed.ToString("ddd HH:mm"));
+
+            FixedBlocks.Data.Blocks.Clear();
+            FixedBlocks.Data.Blocks.Add(new FixedBlock { Id = "k", Title = "Clinic", Start = "09:00", End = "13:00", Days = "daily" });
+            var sbTasks = new List<TaskItem> { Task("Write concept", "high", 90), Task("Emails", "low", 30), Task("Review", "medium", 45) };
+            var sbPlan = Planner.Plan(sbTasks, sbPlain, null, sbDay.AddHours(7));
+            PrintPlan(sbPlain, sbPlan);
+            var sbClinicFrom = sbDay.AddHours(9); var sbClinicTo = sbDay.AddHours(13);
+            Check("Plan places nothing inside the clinic block",
+                sbPlan.All(x => x.Placed) && sbPlan.All(x => x.Start.AddMinutes(x.Minutes) <= sbClinicFrom || x.Start >= sbClinicTo));
+            FixedBlocks.Data = sbSaved;
 
             Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
         }

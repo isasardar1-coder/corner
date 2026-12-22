@@ -11,7 +11,10 @@ public enum TaskTags {
     // (also "1.5h", and the unit as the next word when it is spelt out: "45 min", "2 hours"; not "45 m", which is
     // too likely to be something else)
     static let lenRx = Rx(#"(?<!\bin)(?:^|\s)(\d{1,3}(?:\.\d)?)(?:(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)|\s(min|mins|minute|minutes|hr|hrs|hour|hours))(?=\s|$)"#, ignoreCase: true)
+    // hours and minutes together: "1h30", "1h30m", "1h 30m", "1h 30 min"
+    static let longRx = Rx(#"(?<!\bin)(?:^|\s)(\d{1,2})h(?:(\d{2})m?|\s(\d{1,2})(?:m|\s?(?:min|mins|minute|minutes)))(?=\s|$)"#, ignoreCase: true)
     static let spaceRx = Rx(#"\s+"#)
+    static let wideRx = Rx(#" {2,}"#)
 
     /// "high" / "medium" / "low" / nil. Also understands the short forms and the older deep/light.
     public static func level(_ s: String?) -> String? {
@@ -29,12 +32,14 @@ public enum TaskTags {
         return minutes % 60 == 0 ? String(minutes / 60) + "h" : String(minutes) + "m"
     }
 
-    /// The lengths a click steps through on a task row: 15, 30, 45, 60, 90, then back to none (0).
-    /// A length typed in the title goes up to the next step above it, so nothing typed is skipped over.
-    public static let lenSteps = [15, 30, 45, 60, 90]
-    public static func nextLen(_ minutes: Int) -> Int {
-        for s in lenSteps where minutes < s { return s }
-        return 0
+    /// The text without its energy tag (or without its length); everything else as it was typed.
+    public static func drop(_ text: String?, energyTag: Bool) -> String {
+        let t: String = text ?? ""
+        var s: String = ""
+        if energyTag { s = energyRx.replaceAll(t, " ") }
+        else if longRx.match(t) != nil { s = longRx.replaceFirst(t, " ") }
+        else { s = lenRx.replaceFirst(t, " ") }
+        return String(wideRx.replaceAll(s, " ").drop(while: { $0.isWhitespace }))
     }
 
     /// Pulls "!high" / "!med" / "!low", "!phys" / "!mental" and a length like "45m" out of the text; returns the rest.
@@ -52,7 +57,11 @@ public enum TaskTags {
             kd = m.group(1).lowercased().hasPrefix("p") ? "physical" : "mental"
             s = kindRx.replaceAll(s, " ")
         }
-        if let m = lenRx.match(s) {
+        if let m = longRx.match(s) {
+            let rest: String = m.has(2) ? m.group(2) : m.group(3)
+            mins = (Int(m.group(1)) ?? 0) * 60 + (Int(rest) ?? 0)
+            if mins < 1 || mins > 600 { mins = 0 } else { s = longRx.replaceFirst(s, " ") }
+        } else if let m = lenRx.match(s) {
             let n: Double = Double(m.group(1)) ?? 0
             let unit: String = m.has(2) ? m.group(2) : m.group(3)
             let asMinutes: Double = unit.lowercased().hasPrefix("h") ? n * 60 : n
@@ -398,6 +407,10 @@ public enum Planner {
         fillZone(e.dip, 2)
         for nap in e.naps {
             for i in stride(from: idx(nap.from), to: idx(nap.to), by: 1) { taken[i] = true } // never inside a logged sleep period
+        }
+        for b in FixedBlocks.between(e.wake, e.bed) {
+            // never inside a shift or fixed block (Shifts.swift), and a few minutes' room after it
+            for i in stride(from: idx(b.from), to: idx(b.to.addingMinutes(gapMinutes)), by: 1) { taken[i] = true }
         }
         for t in tasks {
             // tasks with a time you set yourself keep their slot

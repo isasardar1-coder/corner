@@ -148,12 +148,6 @@ namespace Corner
             }
         }
 
-        void ResetSections()
-        {
-            for (int k = 0; k < SecCount; k++) Settings.Set(SecKeys[k], SecHome[k]);
-            if (FullArranged) PlaceSections();
-        }
-
         /// Puts section k into a column, before the section `before` (-1: at the end).
         void MoveSection(int k, int col, int before)
         {
@@ -261,7 +255,6 @@ namespace Corner
             if (mode == "secmove") { MoveSection(SecChart, 0, SecList); MoveSection(SecAdd, 1, SecStats); MoveSection(SecPlan, 1, -1); }
             if (mode == "secall") { for (int k = SecChart; k < SecCount; k++) MoveSection(k, 0, -1); }
             if (mode == "secmix") { MoveSection(SecList, 1, SecRoutines); MoveSection(SecStats, 0, SecAdd); }
-            if (mode == "secreset") { MoveSection(SecChart, 0, SecList); MoveSection(SecList, 1, -1); ResetSections(); }
             if (mode == "secexit") { MoveSection(SecList, 1, -1); After(700, ExitFull); }
             if (mode == "secagain") { MoveSection(SecList, 1, -1); After(300, ExitFull); After(1100, () => EnterFull()); }
             if (mode == "secsettings") ToggleSettings();

@@ -212,6 +212,52 @@ namespace Corner
             sect.Children.Add(new RimBorder { CornerRadius = new CornerRadius(Radius), Background = T.Field, Padding = new Thickness(PadX, PadY, PadX, PadY), Margin = new Thickness(0, 0, 0, GapY), Child = sp });
         }
 
+        // ------------------------------------------------------------ sleep need
+
+        bool needOpen; // opened by clicking the Need figure
+
+        /// What your nights say you need (Need.cs): the figure, the range it lies in, and where your setting stands in it.
+        void DrawNeed()
+        {
+            var h = needHint; double cur = energy.Need;
+            var sp = new StackPanel();
+            var head = Caps("Your sleep need"); head.Margin = new Thickness(0, 0, 0, 8);
+            sp.Children.Add(head);
+            if (h != null && h.Need > 0)
+            {
+                sp.Children.Add(new TextBlock { Text = "About " + DurShort(h.Need) + " a night, likely between " + DurShort(h.Low) + " and " + DurShort(h.High) + ".", FontSize = Z(12.5), FontWeight = SemiSmall, Foreground = T.Text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+
+                // a line from 6 to 10 hours: the likely range is the thick part, the dot is the estimate, the tick is your setting
+                const double A = 6, B = 10, BH = 14; double W = 0;
+                Func<double, double> X = v => (Math.Max(A, Math.Min(B, v)) - A) / (B - A) * W;
+                var c = new Canvas { Height = BH + 14 };
+                c.SizeChanged += (s, e) =>
+                {
+                    if (!e.WidthChanged) return;
+                    W = e.NewSize.Width; c.Children.Clear();
+                    var line = new Border { Width = W, Height = 4, CornerRadius = new CornerRadius(2), Background = T.Ctl }; Canvas.SetTop(line, BH / 2 - 2); c.Children.Add(line);
+                    var range = new Border { Width = Math.Max(4, X(h.High) - X(h.Low)), Height = 8, CornerRadius = new CornerRadius(4), Background = T.Strong, Opacity = 0.45 }; Canvas.SetLeft(range, X(h.Low)); Canvas.SetTop(range, BH / 2 - 4); c.Children.Add(range);
+                    var tick = new Border { Width = 2, Height = BH, Background = T.Text }; Canvas.SetLeft(tick, X(cur) - 1); c.Children.Add(tick);
+                    var dot = new Ellipse { Width = 10, Height = 10, Fill = T.Strong }; Canvas.SetLeft(dot, X(h.Need) - 5); Canvas.SetTop(dot, BH / 2 - 5); c.Children.Add(dot);
+                    for (int v = (int)A; v <= B; v++)
+                    {
+                        var lb = new TextBlock { Text = v + "h", FontSize = Z(9), Foreground = T.Faint, Width = 24, TextAlignment = v == A ? TextAlignment.Left : v == B ? TextAlignment.Right : TextAlignment.Center };
+                        Canvas.SetLeft(lb, v == A ? 0 : v == B ? W - 24 : X(v) - 12); Canvas.SetTop(lb, BH + 1); c.Children.Add(lb);
+                    }
+                };
+                sp.Children.Add(c);
+                sp.Children.Add(new TextBlock { Text = "The dot is the estimate, the upright line is your setting (" + DurShort(cur) + ").", FontSize = Z(10.5), Foreground = T.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 8) });
+            }
+            sp.Children.Add(new TextBlock { Text = h == null ? "" : h.Status, FontSize = Z(11.5), Foreground = T.Muted, TextWrapping = TextWrapping.Wrap });
+            if (h != null && h.Ready && Math.Abs(h.Need - cur) > 0.01)
+            {
+                var use = Btn("Use " + DurShort(h.Need), 0, () => { Settings.Set("SleepNeed", h.Need); Settings.Set("NeedDeclined", 0); Settings.Set("NeedDeclinedOn", 0); RefreshEnergy(false); });
+                use.HorizontalAlignment = HorizontalAlignment.Left; use.Margin = new Thickness(0, 9, 0, 0);
+                sp.Children.Add(use);
+            }
+            sect.Children.Add(new RimBorder { CornerRadius = new CornerRadius(Radius), Background = T.Field, Padding = new Thickness(PadX, PadY, PadX, PadY), Margin = new Thickness(0, 0, 0, GapY), Child = sp });
+        }
+
         // ------------------------------------------------------------ sleep history (Settings page)
 
         /// Average clock time of falling asleep: times after midnight count as "later than" the evening before.
@@ -300,8 +346,34 @@ namespace Corner
         public const double DipLeadMin = 20;  // minutes before the dip that the "step away" card shows
 
         static readonly Random nudgeRandom = new Random();
-        static string RiseLine() { return RiseLines[nudgeRandom.Next(RiseLines.Length)]; }
-        static string DipLine() { return DipLines[nudgeRandom.Next(DipLines.Length)]; }
+        /// "Reminder tone" in Settings: 0 = Playful (the default, the lines below), 1 = Professional (plain lines for work settings).
+        static bool ProfessionalTone { get { return Settings.Get("Tone", 0) > 0.5; } }
+        static string RiseLine() { var set = ProfessionalTone ? RiseLinesPro : RiseLines; return set[nudgeRandom.Next(set.Length)]; }
+        static string DipLine() { var set = ProfessionalTone ? DipLinesPro : DipLines; return set[nudgeRandom.Next(set.Length)]; }
+
+        static readonly string[] DipLinesPro =
+        {
+            "Your energy dip is coming up. A good moment for a short break.",
+            "An energy dip is due soon. Consider wrapping up demanding work and stepping away for a few minutes.",
+            "Lower energy ahead. Routine tasks will suit the next stretch better than complex decisions.",
+            "Your dip starts shortly. A brief walk, some water or daylight can help.",
+            "Energy is about to drop. Save your work and take a short pause before you continue.",
+            "A low-energy stretch is coming. Plan lighter work for it where you can.",
+            "Your afternoon dip is close. This is a sensible time to take a break.",
+            "Focus usually falls during the next stretch. Leave important decisions for after it.",
+        };
+
+        static readonly string[] RiseLinesPro =
+        {
+            "Your peak is starting soon. A good time for your most demanding task.",
+            "Higher energy ahead. Consider starting the work that needs the most focus.",
+            "Your focus is about to rise. Put your hardest task first.",
+            "A peak is coming up. Use it for complex work rather than routine admin.",
+            "Your energy is about to peak. Tackle the task you have been putting off.",
+            "Peak focus starts shortly. Keep interruptions low if you can.",
+            "Your best working window is starting. Save email and routine tasks for later.",
+            "A high-energy stretch is coming. It suits planning, writing and decisions.",
+        };
 
         /// One random line on a card in Corner's own look, at its corner (Toast.cs); a tray balloon if that fails.
         /// Under the line goes `note`, the sentence that says when it starts (StartNote).

@@ -89,6 +89,8 @@ namespace Corner
         public const double TuneApart = 30;         // minutes a peak and the dip are kept apart, at the least
         public const double MinDay = 10, MaxDay = 20; // plausible hours awake; outside this, bedtime = wake + 24 - need
 
+        public const int BedNights = 5, BedDays = 14; // tonight's bedtime is the middle one of the last BedNights entered, none older than BedDays
+
         // --- naps
         public const double NapShortMax = 30;          // minutes; a nap longer than this leaves a heavier groggy stretch
         public const double NapInertiaShort = 0.06;    // how far energy is held down right after a short nap
@@ -115,7 +117,27 @@ namespace Corner
             return s;
         }
 
+        /// When you are likely to fall asleep tonight, as a time of day: the middle one of your last BedNights bedtimes. Last night
+        /// alone is a poor guide: one late night would move the whole evening of the next day. After a night shift the last
+        /// sleep is kept (its bedtime is handled in Build), and sleep after night shifts is not counted as usual.
+        static TimeSpan UsualBed(List<Night> valid, Night last)
+        {
+            if (FixedBlocks.NightBefore(last.WokeAt) != null) return last.AsleepAt.TimeOfDay;
+            var beds = valid.Where(x => !x.Assumed && x.WokeAt > last.WokeAt.AddDays(-BedDays) && FixedBlocks.NightBefore(x.WokeAt) == null)
+                .Select(x => (x.AsleepAt - x.WokeAt.Date).TotalHours).ToList(); // hours from the midnight before waking; minus is the evening before
+            beds = beds.Skip(Math.Max(0, beds.Count - BedNights)).OrderBy(x => x).ToList();
+            if (beds.Count == 0) return last.AsleepAt.TimeOfDay;
+            double mid = beds.Count % 2 == 1 ? beds[beds.Count / 2] : (beds[beds.Count / 2 - 1] + beds[beds.Count / 2]) / 2;
+            return TimeSpan.FromMinutes(Math.Round(((mid % 24) + 24) % 24 * 60) % 1440);
+        }
+
         public static EnergyDay Build(IList<Night> nights, double need, DateTime day, Func<double, double> correction = null)
+        {
+            return Build(nights, need, day, correction == null ? (Func<DateTime, Func<double, double>>)null : w => correction);
+        }
+
+        /// `tuned`: gives the correction for a day that starts at a given wake-up (Tuning.Active), or null for the model alone.
+        public static EnergyDay Build(IList<Night> nights, double need, DateTime day, Func<DateTime, Func<double, double>> tuned)
         {
             day = day.Date;
             var valid = (nights ?? new List<Night>()).Where(x => x != null && x.Valid && x.WokeAt.Date <= day).OrderBy(x => x.WokeAt).ToList();
@@ -129,16 +151,42 @@ namespace Corner
 
             // The rhythm is anchored to your usual wake time (the median of the earlier nights), so on a normal
             // night the dip sits near 14:30. Waking later or earlier than usual moves it part of the way.
-            var earlier = recent.Where(x => x != last).Select(x => x.WokeAt.TimeOfDay.TotalHours).OrderBy(x => x).ToList();
+            // Sleep after a night shift is not "usual": those wake-ups are left out of the median (Shifts.cs).
+            var wake = day + last.WokeAt.TimeOfDay;
+            var dayNights = recent.Where(x => x != last && FixedBlocks.NightBefore(x.WokeAt) == null).ToList();
+            var earlier = dayNights.Select(x => x.WokeAt.TimeOfDay.TotalHours).OrderBy(x => x).ToList();
             double usualWake = earlier.Count > 0 ? earlier[earlier.Count / 2] : last.WokeAt.TimeOfDay.TotalHours;
-            double shift = Math.Max(-ShiftMax, Math.Min(ShiftMax, (last.WokeAt.TimeOfDay.TotalHours - usualWake) * WakeShift));
+            // After a run of night shifts the rhythm may follow you further, a little more for each night in a row.
+            int nightsInRow = FixedBlocks.NightsInARow(wake);
+            double shiftMax = nightsInRow == 0 ? ShiftMax : Math.Max(ShiftMax, Math.Min(FixedBlocks.NightAdaptMax, ShiftMax + FixedBlocks.NightAdaptPerNight * nightsInRow));
+            double shift = Math.Max(-shiftMax, Math.Min(shiftMax, (last.WokeAt.TimeOfDay.TotalHours - usualWake) * WakeShift));
 
-            var e = new EnergyDay { Last = last, Need = need, DebtLogged = logged };
-            e.Wake = day + last.WokeAt.TimeOfDay;
-            e.Bed = day + last.AsleepAt.TimeOfDay;
+            var e = new EnergyDay { Last = last, Need = need, DebtLogged = logged, NightsInRow = nightsInRow };
+            e.Wake = wake;
+            e.Bed = day + UsualBed(valid, last);
             if (e.Bed <= e.Wake) e.Bed = e.Bed.AddDays(1);
             double span = (e.Bed - e.Wake).TotalHours;
-            if (span < MinDay || span > MaxDay) { e.Bed = e.Wake.AddHours(24 - need); span = 24 - need; }
+            if (nightsInRow > 0)
+            {   // a day after a night shift: bedtime is your usual bedtime on a day schedule, not the morning you went to sleep
+                var beds = dayNights.Select(x => { double h = x.AsleepAt.TimeOfDay.TotalHours; return h < 12 ? h + 24 : h; }).OrderBy(x => x).ToList();
+                if (beds.Count > 0)
+                {
+                    var usualBed = e.Wake.Date.AddHours(beds[beds.Count / 2]);
+                    while (usualBed < e.Wake.AddHours(FixedBlocks.RecoveryMinDay)) usualBed = usualBed.AddDays(1);
+                    if ((usualBed - e.Wake).TotalHours <= MaxDay) { e.Bed = usualBed; span = (e.Bed - e.Wake).TotalHours; }
+                }
+                if (span > MaxDay) { e.Bed = e.Wake.AddHours(24 - need); span = 24 - need; }
+            }
+            else if (span < MinDay || span > MaxDay) { e.Bed = e.Wake.AddHours(24 - need); span = 24 - need; }
+            // A shift that starts in this waking day and runs past bedtime keeps you up: bed is a little after it ends.
+            var late = FixedBlocks.Between(e.Wake, e.Bed.AddHours(FixedBlocks.MaxShiftDay))
+                .Where(x => x.Shift && x.From >= e.Wake.AddHours(-1) && x.From < e.Bed && x.To > e.Bed.AddMinutes(-60)).ToList();
+            if (late.Count > 0)
+            {
+                var bed = late.Max(x => x.To).AddMinutes(FixedBlocks.AfterShiftMin);
+                if ((bed - e.Wake).TotalHours > FixedBlocks.MaxShiftDay) bed = e.Wake.AddHours(FixedBlocks.MaxShiftDay);
+                e.Bed = bed; span = (e.Bed - e.Wake).TotalHours; e.ShiftBed = true;
+            }
 
             // today's naps (only when last night's record is today's)
             if (last.WokeAt.Date == day) e.Naps = last.NapSpans.Where(x => x.To > e.Wake).ToList();
@@ -200,7 +248,7 @@ namespace Corner
             // What the check-ins taught (Checks.cs): each peak and the dip is lifted or lowered by one amount, eased from
             // one to the next, and moved earlier or later to where the check-ins put it. A hump stays one even hump,
             // and no check-in can put a bump of its own on a slope.
-            var fit = Reshape(plain, correction, dt);
+            var fit = Reshape(plain, tuned == null ? null : tuned(e.Wake), dt);
             for (int i = 0; i < nAll; i++)
             {
                 double f = fit[Math.Min(i, n - 1)]; // past bedtime: as at bedtime
@@ -360,6 +408,8 @@ namespace Corner
         public Zone Peak1, Dip, Peak2;
         public List<SleepSpan> Naps = new List<SleepSpan>(); // today's logged naps
         public double BedPush;                               // minutes a late nap pushes tonight's wind-down
+        public bool ShiftBed;                                // bedtime comes from a shift that runs late (Shifts.cs)
+        public int NightsInRow;                              // night shifts in a row just before this wake-up
 
         public DateTime TimeAt(int i) { return Wake.AddMinutes(i * StepMin); }
 
@@ -410,7 +460,7 @@ namespace Corner
             if (Dip != null && now < Dip.To) return "Dip until " + Clock(Dip.To) + (Peak2 != null ? " · next peak " + Clock(Peak2.From) : "");
             if (Peak2 != null && now < Peak2.From) return "Second peak " + Span(Peak2);
             if (Peak2 != null && now < Peak2.To) return "Second peak until " + Clock(Peak2.To);
-            return now < Bed ? "Winding down · bed around " + Clock(Bed) : "Past bedtime";
+            return now < Bed ? (ShiftBed ? "Shift · bed around " : "Winding down · bed around ") + Clock(Bed) : "Past bedtime";
         }
     }
 
@@ -444,6 +494,8 @@ namespace Corner
         // Both left out of the file when not used, so a night with one period is written exactly as before.
         [DataMember(EmitDefaultValue = false)] public List<SleepSpan> Periods; // every period, only when the night was split
         [DataMember(EmitDefaultValue = false)] public List<SleepSpan> Naps;    // naps taken during the day this night leads into
+        [DataMember(EmitDefaultValue = false)] public int WokeBy;              // what ended the sleep, if the check-in said: Self, Woken, or 0 (used by the sleep need, Need.cs)
+        public const int Self = 1, Woken = 2; // woke by yourself; an alarm or something else woke you
 
         internal const string Fmt = "yyyy-MM-ddTHH:mm";
         internal static DateTime P(string s)
@@ -512,7 +564,14 @@ namespace Corner
         public static SleepData Data = new SleepData { Nights = new List<Night>() };
         static string File { get { return IO.Path.Combine(Store.Dir, "sleep.json"); } }
 
-        public static DateTime Today(DateTime now) { return now.AddHours(-DayStartsAt).Date; }
+        /// The day `now` belongs to. Before 04:00 it is still yesterday, and while a shift that started on an earlier day is
+        /// running (or ended less than two hours ago) it is still the day that shift started (Shifts.cs).
+        public static DateTime Today(DateTime now)
+        {
+            var plain = now.AddHours(-DayStartsAt).Date;
+            var held = FixedBlocks.ShiftDay(now, plain);
+            return held ?? plain;
+        }
 
         public static void Load()
         {
@@ -733,7 +792,7 @@ namespace Corner
             EnergyDay.Use12 = Settings.Get("Clock12", EnergyDay.Use12 ? 1 : 0) > 0.5;
             var now = Now();
             energy =EnergyModel.Build(SleepLog.Data.Nights, Settings.Get("SleepNeed", EnergyModel.DefaultNeed), SleepLog.Today(now), Tuning.Active(now));
-            needHint = NeedEstimate.Build(SleepLog.Data.Nights, Feedback.Read(), now); // what the check-ins say about your sleep need (Need.cs)
+            needHint = NeedEstimate.Current(SleepLog.Data.Nights, Feedback.Read(), now); // what your nights and check-ins say about your sleep need (Need.cs)
             energyLine.Text = energy == null ? "" : energy.ZoneLine(now);
             energyDot.Fill = ZoneBrush(now); energyDot.Visibility = energy == null ? Visibility.Collapsed : Visibility.Visible;
             if (opening)
@@ -890,7 +949,7 @@ namespace Corner
                 input.Text = "";
 
             }
-            if (mode == "checkin" || mode == "real" || mode == "realplan" || mode == "realsplit") return; // "real" = whatever sleep.json is already in the test folder
+            if (mode == "checkin" || mode == "real" || mode == "realplan" || mode == "realsplit" || mode == "realneed" || mode.StartsWith("realwoke")) return; // "real" = whatever sleep.json is already in the test folder
             var day = SleepLog.Today(Now());
             var short_ = new[] { 2, 3, 6, 9 };
             for (int i = 12; i >= 0; i--)
@@ -901,6 +960,18 @@ namespace Corner
             if (mode == "latenap") SleepLog.AddNap(day, day.AddHours(17), day.AddHours(17).AddMinutes(40));
         }
 
-        void DemoAfterShow(string mode) { if (mode == "all") { allOpen = true; FocusLayout(); } if (mode == "adding") { addOpen = true; FocusLayout(); } if (mode == "timer") { StartTimer(Upcoming()[0]); timerEnd = timerEnd.AddSeconds(-754); RepaintTimers(); DrawFocus(); } if (mode == "timeup") { StartTimer(Upcoming()[0]); TimeUp(); } if (mode == "timeuppop") { shown = false; gen++; Hide(); StartTimer(Upcoming()[0]); TimeUp(); } if (mode == "nextup") { CompleteTask(Upcoming()[0]); } if (mode == "moved") { if (Environment.GetEnvironmentVariable("CORNER_FULL") == "1") EnterFull(); moving = true; moveLeft = Left; moveTop = Top; Left -= 300; Top += 120; EndMove(); } if (Environment.GetEnvironmentVariable("CORNER_FULL") == "1") EnterFull(); if (mode == "editsplit") { SleepLog.Record(SleepLog.BuildSplit(new[] { new TimeSpan(23, 0, 0), new TimeSpan(4, 45, 0), new TimeSpan(6, 30, 0) }, new[] { new TimeSpan(4, 0, 0), new TimeSpan(6, 0, 0), new TimeSpan(7, 30, 0) }, SleepLog.Today(Now()))); RefreshEnergy(false); SetTab(1); OpenCheckIn(true); } if (mode == "energy" || mode == "real" || mode == "plan" || mode == "split" || mode == "nap" || mode == "latenap") SetTab(1); if (mode == "feedback") { Feedback.Log(Now(), "7", energy); ShowFeedback(Now()); } if (mode == "routines") { routinesOpen = true; SetTab(1); } if (mode == "drag") { SetTab(1); After(1200, () => { var p = chartThumb.PointToScreen(new Point(chartThumb.ActualWidth / 2, chartThumb.ActualHeight / 2)); IO.File.WriteAllText(IO.Path.Combine(Store.Dir, "thumb.txt"), (int)p.X + "," + (int)p.Y); }); } if (mode == "scroll") { chartOffset = 520; SetTab(1); } if (mode == "addroutine") { routinesOpen = true; newRoutineText = "Read a paper"; newRoutineEnergy = "high"; newRoutineMin = 45; SetTab(1); After(400, () => energyScroll.ScrollToEnd()); } if (mode == "debt") { debtOpen = true; SetTab(1); } if (mode == "history") { ToggleSettings(); After(400, () => settingsScroll.ScrollToEnd()); } if (mode == "settings") ToggleSettings(); if (mode == "updates") { updateNote = "You have the latest version."; ToggleSettings(); After(400, () => settingsScroll.ScrollToVerticalOffset(640)); } if (mode == "plan") MakePlan(); if (mode == "realplan" || mode == "realsplit") { SetTab(1); MakePlan(); if (mode == "realsplit" && proposal.Any(x => x.CanSplit)) SplitInPlan(proposal.First(x => x.CanSplit).Id, true);  After(500, () => energyScroll.ScrollToEnd()); } if (mode == "applied") { MakePlan(); ApplyPlan(); SetTab(0); } if (mode == "routinesone") { routinesOpen = true; SetTab(1); AddRoutinesToToday(Routines.Data.Routines.Take(1)); } if (mode == "drawtime") { allOpen = true; FocusLayout(); DemoDrawTime(); } if (mode == "livetime") DemoLiveTime(); if (mode.StartsWith("toskin") && mode.Length == 7) { ToggleSettings(); int to = mode[6] - '0'; After(300, () => SetSkin(to)); } if (mode == "toglass" || mode == "tosage") { ToggleSettings(); After(300, () => SetSkin(mode == "toglass" ? 1 : 0)); } if (mode == "statsopen") { statOpen[0] = statOpen[2] = true; DrawEnergy(); } if (mode == "needcard") { Settings.Set("SleepNeed", 7); RefreshEnergy(false); SetTab(1); Action nc = () => { needHint = new NeedEstimate.Result { Ready = true, Need = 7.75, Low = 7.5, High = 8, Days = 21, Fresher = 1.3 }; DrawEnergy(); }; nc(); After(700, nc); } DemoWork(mode); DemoSections(mode); }
+        /// Test hook: presses the button with this text, as a click would.
+        static bool DemoPress(DependencyObject root, string text)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var c = VisualTreeHelper.GetChild(root, i); var tb = c as TextBlock;
+                if (tb != null && tb.Text == text) { tb.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = Mouse.MouseDownEvent }); return true; }
+                if (DemoPress(c, text)) return true;
+            }
+            return false;
+        }
+
+        void DemoAfterShow(string mode) { if (mode == "all") { allOpen = true; FocusLayout(); } if (mode == "adding") { addOpen = true; FocusLayout(); } if (mode == "timer") { StartTimer(Upcoming()[0]); timerEnd = timerEnd.AddSeconds(-754); RepaintTimers(); DrawFocus(); } if (mode == "timeup") { StartTimer(Upcoming()[0]); TimeUp(); } if (mode == "timeuppop") { shown = false; gen++; Hide(); StartTimer(Upcoming()[0]); TimeUp(); } if (mode == "nextup") { CompleteTask(Upcoming()[0]); } if (mode == "moved") { if (Environment.GetEnvironmentVariable("CORNER_FULL") == "1") EnterFull(); moving = true; moveLeft = Left; moveTop = Top; Left -= 300; Top += 120; EndMove(); } if (Environment.GetEnvironmentVariable("CORNER_FULL") == "1") EnterFull(); if (mode == "editsplit") { SleepLog.Record(SleepLog.BuildSplit(new[] { new TimeSpan(23, 0, 0), new TimeSpan(4, 45, 0), new TimeSpan(6, 30, 0) }, new[] { new TimeSpan(4, 0, 0), new TimeSpan(6, 0, 0), new TimeSpan(7, 30, 0) }, SleepLog.Today(Now()))); RefreshEnergy(false); SetTab(1); OpenCheckIn(true); } if (mode == "energy" || mode == "real" || mode == "plan" || mode == "split" || mode == "nap" || mode == "latenap") SetTab(1); if (mode == "feedback") { Feedback.Log(Now(), "7", energy); ShowFeedback(Now()); } if (mode == "routines") { routinesOpen = true; SetTab(1); } if (mode == "drag") { SetTab(1); After(1200, () => { var p = chartThumb.PointToScreen(new Point(chartThumb.ActualWidth / 2, chartThumb.ActualHeight / 2)); IO.File.WriteAllText(IO.Path.Combine(Store.Dir, "thumb.txt"), (int)p.X + "," + (int)p.Y); }); } if (mode == "scroll") { chartOffset = 520; SetTab(1); } if (mode == "addroutine") { routinesOpen = true; newRoutineText = "Read a paper"; newRoutineEnergy = "high"; newRoutineMin = 45; SetTab(1); After(400, () => energyScroll.ScrollToEnd()); } if (mode == "debt") { debtOpen = true; SetTab(1); } if (mode == "need" || mode == "realneed") { needOpen = true; statOpen[2] = true; SetTab(1); DrawEnergy(); } if (mode == "woke" || mode.StartsWith("realwoke")) { SetTab(1); OpenCheckIn(true); if (mode != "woke" && mode != "realwoke") After(300, () => { DemoPress(checkIn, "Alarm"); if (mode == "realwokesave") DemoPress(checkIn, "Save"); }); } if (mode == "history") { ToggleSettings(); After(400, () => settingsScroll.ScrollToEnd()); } if (mode == "settings") ToggleSettings(); if (mode == "updates") { updateNote = "You have the latest version."; ToggleSettings(); After(400, () => settingsScroll.ScrollToVerticalOffset(640)); } if (mode == "plan") MakePlan(); if (mode == "realplan" || mode == "realsplit") { SetTab(1); MakePlan(); if (mode == "realsplit" && proposal.Any(x => x.CanSplit)) SplitInPlan(proposal.First(x => x.CanSplit).Id, true);  After(500, () => energyScroll.ScrollToEnd()); } if (mode == "applied") { MakePlan(); ApplyPlan(); SetTab(0); } if (mode == "routinesone") { routinesOpen = true; SetTab(1); AddRoutinesToToday(Routines.Data.Routines.Take(1)); } if (mode == "drawtime") { allOpen = true; FocusLayout(); DemoDrawTime(); } if (mode == "livetime") DemoLiveTime(); if (mode.StartsWith("toskin") && mode.Length == 7) { ToggleSettings(); int to = mode[6] - '0'; After(300, () => SetSkin(to)); } if (mode == "toglass" || mode == "tosage") { ToggleSettings(); After(300, () => SetSkin(mode == "toglass" ? 1 : 0)); } if (mode == "statsopen") { statOpen[0] = statOpen[2] = true; DrawEnergy(); } if (mode == "needcard") { Settings.Set("SleepNeed", 7); RefreshEnergy(false); SetTab(1); Action nc = () => { needHint = new NeedEstimate.Result { Ready = true, Need = 7.75, Low = 7.5, High = 8, Nights = 30, Marked = 12, Days = 21, Fresher = 1.3 }; DrawEnergy(); }; nc(); After(700, nc); } DemoWork(mode); DemoSections(mode); }
     }
 }

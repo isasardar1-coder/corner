@@ -78,8 +78,10 @@ namespace Corner
         {
             var day = SleepLog.Today(Now());
             var tonight = SleepLog.ForDay(day);
+            // after a night shift you sleep in the day: "9" falls asleep in the morning and "3" wakes in the afternoon (Shifts.cs)
+            bool afterNight = FixedBlocks.NightBefore(Now()) != null;
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = edit ? "Last night's sleep" : "Good morning" + (Profile.Name.Length > 0 ? ", " + Profile.Name : "") + ". How did you sleep?", FontSize = Hd(14), FontWeight = FontWeights.SemiBold, Foreground = T.Text, Margin = new Thickness(0, 0, 0, 10) });
+            sp.Children.Add(new TextBlock { Text = edit ? "Last night's sleep" : (afterNight ? "Welcome back" : "Good morning") + (Profile.Name.Length > 0 ? ", " + Profile.Name : "") + ". How did you sleep?", FontSize = Hd(14), FontWeight = FontWeights.SemiBold, Foreground = T.Text, Margin = new Thickness(0, 0, 0, 10) });
             var caps = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 4) };
             var c1 = Caps("Fell asleep"); c1.Width = TimeEntry.HostWidth + 6;
             caps.Children.Add(c1); caps.Children.Add(Caps("Woke"));
@@ -89,13 +91,14 @@ namespace Corner
             var rows = new StackPanel();
             var entries = new List<TimeEntry[]>();
             Action save = null, addBlank = null;
+            int wokeBy = edit && tonight != null && !tonight.Assumed ? tonight.WokeBy : 0;
             var more = Btn("+ Add another sleep period", 2, () => addBlank());
             more.HorizontalAlignment = HorizontalAlignment.Left; more.Margin = new Thickness(-3, 0, 0, 2);
 
             Action<DateTime?, DateTime?> addRow = (from, to) =>
             {
-                var asleep = new TimeEntry("asleep", entries.Count > 0); // a later period starts in the small hours, so "5" means am
-                var woke = new TimeEntry("woke", true);
+                var asleep = new TimeEntry("asleep", entries.Count > 0 || afterNight); // a later period starts in the small hours, so "5" means am
+                var woke = new TimeEntry("woke", true, afterNight);
                 if (from != null) asleep.Fill(from.Value);
                 if (to != null) woke.Fill(to.Value);
                 KeyEventHandler keys = (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; save(); } };
@@ -143,6 +146,7 @@ namespace Corner
                 if (!ok) return;
                 var n = SleepLog.BuildSplit(a, w, day);
                 if (n == null) { foreach (var pair in entries) { pair[0].Box.Foreground = T.Danger; pair[1].Box.Foreground = T.Danger; } return; }
+                n.WokeBy = wokeBy;
                 SleepLog.Record(n);
                 checkIn.Visibility = Visibility.Collapsed;
                 RefreshEnergy(false);
@@ -150,6 +154,16 @@ namespace Corner
             };
             sp.Children.Add(rows);
             sp.Children.Add(more);
+            // What ended the sleep: optional, nothing is chosen beforehand. A night you wake from by yourself shows your sleep
+            // need; one cut short by an alarm only shows it is at least that long (Need.cs). Pressing the chosen one again clears it.
+            var by = new DockPanel { Margin = new Thickness(2, 6, 0, 4), LastChildFill = false, ToolTip = "Optional. Corner uses it to work out how much sleep you need." };
+            var byName = new TextBlock { Text = "Woken by", FontSize = Z(11.5), Foreground = T.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            var byPick = new Border { VerticalAlignment = VerticalAlignment.Center };
+            Action drawBy = null;
+            drawBy = () => byPick.Child = WokePick(wokeBy, v => { wokeBy = v; drawBy(); });
+            drawBy();
+            by.Children.Add(byName); by.Children.Add(byPick);
+            sp.Children.Add(by);
             sp.Children.Add(new Border { Height = 1, Background = T.Ctl, Margin = new Thickness(0, 4, 0, 9) }); // a rule on a tray is a shade darker than one on white
             var foot = new Grid();
             var skip = Btn(edit ? "Cancel" : "Same as last night", 2, () =>
@@ -165,6 +179,20 @@ namespace Corner
             sp.Children.Add(foot);
             checkIn.Child = sp;
             checkIn.Visibility = Visibility.Visible;
+        }
+
+        /// "Alarm" and "Myself" side by side, with neither chosen to begin with.
+        static FrameworkElement WokePick(int chosen, Action<int> pick)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var x in new[] { new { Name = "Alarm", By = Night.Woken }, new { Name = "Myself", By = Night.Self } })
+            {
+                int by = x.By; bool on = by == chosen;
+                var seg = new PillBorder { Padding = new Thickness(11, 3, 11, 4), Background = on ? (Brush)T.Main : Brushes.Transparent, Cursor = Cursors.Hand, Child = new TextBlock { Text = x.Name, FontSize = Z(11), Foreground = on ? (Brush)T.OnMain : T.Muted } };
+                seg.MouseLeftButtonDown += (s, e) => { e.Handled = true; pick(on ? 0 : by); };
+                row.Children.Add(seg);
+            }
+            return new PillBorder { Background = T.Raised, Padding = new Thickness(3), Child = row, VerticalAlignment = VerticalAlignment.Center };
         }
 
         // ------------------------------------------------------------ curve
@@ -202,7 +230,7 @@ namespace Corner
         /// Energy now, 1 to 100%: the curve's level at this moment (0..1 in the model), with the zone's colour beside it.
         FrameworkElement EnergyCounter(DateTime now)
         {
-            int pct = (int)Math.Max(1, Math.Min(100, Math.Round(Calibration.Map(energy.AllAt(now), now) * 100))); // matched to your corrections (EnergyFeel.cs)
+            int pct = (int)Math.Max(1, Math.Min(100, Math.Round(Personal.Now(energy, now) * 100))); // matched to your check-ins and corrections (Personal.cs, EnergyFeel.cs)
             var box = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10, 0, 0, 0) };
             Grid.SetColumn(box, 1);
             var num = new TextBlock { FontWeight = FontWeights.SemiBold, Foreground = T.Text, HorizontalAlignment = HorizontalAlignment.Right };
@@ -313,6 +341,7 @@ namespace Corner
                 var band = new Rectangle { Width = Math.Max(3, X(nap.To) - X(nap.From)), Height = H, RadiusX = 2, RadiusY = 2, Fill = T.Strong, Opacity = 0.35 };
                 Canvas.SetLeft(band, X(nap.From)); c.Children.Add(band);
             }
+            DrawBlocksOnChart(c, X, H, W, pin); // shifts and fixed blocks (Shifts.cs)
             c.Children.Add(new Polyline { Points = pts, Stroke = T.Text, StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
             foreach (var zl in names) c.Children.Add(zl); // the names sit over the curve
 
@@ -394,11 +423,14 @@ namespace Corner
             ((Border)minus).Height = Sp(18, 16); ((Border)plus).Height = Sp(18, 16); plus.Margin = new Thickness(4, 0, 0, 0);
             steps.Children.Add(minus); steps.Children.Add(plus);
             last.Children.Add(steps); // the last line, where the other two have text
-            if (needHint != null) need.ToolTip = needHint.Note; // where the estimate from your check-ins stands
+            need.ToolTip = "What your nights say you need"; need.Cursor = Cursors.Hand;
+            need.MouseLeftButtonDown += (s2, e2) => { e2.Handled = true; needOpen = !needOpen; DrawEnergy(); };
+            if (needOpen) need.BorderBrush = T.Strong;
             addStat(2, need);
             if (!full || statOpen.Any(x => x)) sect.Children.Add(stats);
             DrawNeedHint(now); // a sleep need suggested from your check-ins, once there is one
             if (debtOpen && showStat(1)) DrawDebt(now); // the sleep debt calculator (UiSleep.cs)
+            if (needOpen && showStat(2)) DrawNeed(); // the estimate of your sleep need (UiSleep.cs)
 
             DrawNaps(now);
             if (!full) return; // the corner panel stops here; settings, the plan and routines are in Full Mode only
@@ -576,6 +608,9 @@ namespace Corner
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var planNow = now; var planEnd = Planner.Until(energy, planNow);
             string window = planNow >= planEnd ? "Too close to bedtime to plan" : "Plans from " + (planNow < energy.Wake ? EnergyDay.Clock(energy.Wake) : "now") + " to " + EnergyDay.Clock(planEnd);
+            // shifts and fixed blocks in that time: kept free, and shown among the proposed tasks (Shifts.cs)
+            var fixedNow = planNow >= planEnd ? new List<BlockSpan>() : FixedBlocks.Between(planNow < energy.Wake ? energy.Wake : planNow, planEnd);
+            if (fixedNow.Count > 0) window += " · around " + (fixedNow.Count == 1 ? fixedNow[0].Title : fixedNow.Count + " fixed times");
             head.Children.Add(new TextBlock { Text = window, FontSize = Z(11.5), Foreground = T.Muted, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
             var acts = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             Action<FrameworkElement> put = b => { b.Margin = new Thickness(4, 0, 0, 0); acts.Children.Add(b); };
@@ -597,14 +632,36 @@ namespace Corner
                 string why = null;
                 if (proposal.Count == 0)
                     why = data.Tasks.Any(x => !x.Done) ? "Nothing to plan: your open tasks either have a time you set or belong to a later day. Clear a task's time to let Plan place it."
-                        : "Nothing to plan yet: add a few tasks first, with an effort level (!high, !med, !low) and a length (45m).";
+                        : "Nothing to plan yet: add a few tasks first, each with its energy and time.";
                 else if (!proposal.Any(x => x.Placed))
                     why = "None of these fit before " + EnergyDay.Clock(planEnd) + ". Shorten them, or plan again tomorrow.";
                 if (why != null)
                     sect.Children.Add(new TextBlock { Text = why, FontSize = Z(12), Foreground = T.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
                 double timeW = TextW(EnergyDay.Use12 ? "12:00pm" : "00:00", Z(11.5), SemiSmall) + 10;
+                var fixedLeft = proposal.Count == 0 ? new List<BlockSpan>() : new List<BlockSpan>(fixedNow);
+                Action<DateTime> putFixed = upTo =>
+                {   // a shift or fixed block, in time order among the tasks: a hollow tick, and nothing to apply
+                    while (fixedLeft.Count > 0 && fixedLeft[0].From <= upTo)
+                    {
+                        var b = fixedLeft[0]; fixedLeft.RemoveAt(0);
+                        var fg = new Grid { Margin = new Thickness(0, 3, 0, 4) };
+                        fg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+                        fg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(timeW) });
+                        fg.ColumnDefinitions.Add(new ColumnDefinition());
+                        fg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        fg.Children.Add(new Border { Width = 4, Height = 14, CornerRadius = new CornerRadius(2), Background = Brushes.Transparent, BorderBrush = T.Muted, BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center });
+                        var ft = new TextBlock { Text = EnergyDay.Clock(b.From), FontSize = Z(11.5), FontWeight = SemiSmall, Foreground = T.Muted, VerticalAlignment = VerticalAlignment.Center };
+                        Grid.SetColumn(ft, 1); fg.Children.Add(ft);
+                        var fn = new TextBlock { Text = b.Title, FontSize = Z(12), Foreground = T.Muted, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                        Grid.SetColumn(fn, 2); fg.Children.Add(fn);
+                        var fk = new TextBlock { Text = (b.Shift ? "shift" : "fixed") + " · until " + EnergyDay.Clock(b.To), FontSize = Z(10.5), Foreground = T.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+                        Grid.SetColumn(fk, 3); fg.Children.Add(fk);
+                        sect.Children.Add(fg);
+                    }
+                };
                 foreach (var it in proposal.OrderBy(x => x.Placed ? 0 : 1).ThenBy(x => x.Start))
                 {
+                    putFixed(it.Placed ? it.Start : DateTime.MaxValue);
                     var g = new Grid { Margin = new Thickness(0, 3, 0, 4) };
                     g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
                     g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(timeW) });
@@ -625,6 +682,7 @@ namespace Corner
                     sect.Children.Add(g);
                     if ((it.CanSplit && !planKeep.Contains(it.Id)) || it.SplitOf == 1) sect.Children.Add(SplitAsk(it));
                 }
+                putFixed(DateTime.MaxValue);
                 if (proposal.Any(x => x.Placed))
                 {   // the key, in the ticket's foot; the ticks are outlined so the lime one shows on the pale lime
                     var key = new StackPanel { Orientation = Orientation.Horizontal };
@@ -819,45 +877,30 @@ namespace Corner
 
         // ------------------------------------------------------------ energy on a task row
 
-        /// Energy on a task row: one to three bars, then "phys", then the length. One click on the bars cycles
-        /// unset -> low -> med -> high -> unset; one click on the length cycles 15 -> 30 -> 45 -> 60 -> 90 -> none
-        /// (`TaskTags.NextLen`), so a task saved without one can be given a length here as well as in its title.
-        /// With no length set it reads "+ duration", faint but always shown; empty effort bars show only on hover.
-        FrameworkElement EnergyTag(TaskItem t) { FrameworkElement etFade; return EnergyTag(t, out etFade); }
-
+        /// Energy on a task row: one to three bars, then "phys", then the length. A click on either opens the task with
+        /// the buttons for both (`change`; AddTask.cs). With no length set it reads "+ duration", faint but always shown;
+        /// empty bars show only on hover.
         /// `fade` is the part to show only while the row is hovered (MakeRow animates it), or null when
         /// everything on the tag is set and so always shown.
         /// `lenOnHover`: a row already busy with a date chip shows "+ duration" only on hover, so the title keeps its room.
-        FrameworkElement EnergyTag(TaskItem t, out FrameworkElement fade, bool lenOnHover = false)
+        FrameworkElement EnergyTag(TaskItem t, out FrameworkElement fade, bool lenOnHover, Action change)
         {
             string level = TaskTags.Level(t.Energy);
             int bars = level == "high" ? 3 : level == "medium" ? 2 : level == "low" ? 1 : 0;
             var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-            // the bars: one click changes the effort
             var b = Bars(bars);
-            var barHost = new Border { Child = b, Background = Brushes.Transparent, Cursor = Cursors.Hand, Padding = new Thickness(2, 0, 5, 1), VerticalAlignment = VerticalAlignment.Center, ToolTip = Tip((level == null ? "Effort: not set" : "Effort: " + level) + " · click to change") };
-            barHost.MouseLeftButtonDown += (s, ev) =>
-            {
-                ev.Handled = true;
-                t.Energy = level == null ? "low" : level == "low" ? "medium" : level == "medium" ? "high" : null;
-                Save(); Rebuild();
-            };
+            var barHost = new Border { Child = b, Background = Brushes.Transparent, Cursor = Cursors.Hand, Padding = new Thickness(2, 0, 5, 1), VerticalAlignment = VerticalAlignment.Center, ToolTip = Tip((level == null ? "Energy: not set" : "Energy: " + level) + " · click to change") };
+            barHost.MouseLeftButtonDown += (s, ev) => { ev.Handled = true; change(); };
             sp.Children.Add(barHost);
 
             if (t.Kind == "physical")
                 sp.Children.Add(new TextBlock { Text = "phys", FontSize = Z(10.5), Foreground = T.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 1) });
 
-            // the length: one click steps it on, so it can be set after the task was saved
             bool hasLen = t.Minutes > 0;
             var lenText = new TextBlock { Text = hasLen ? TaskTags.Len(t.Minutes) : "+ duration", FontSize = Z(10.5), Foreground = hasLen ? T.Muted : T.Faint, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 1) };
-            var lenHost = new Border { Child = lenText, Background = Brushes.Transparent, Cursor = Cursors.Hand, Padding = new Thickness(0, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = Tip(hasLen ? "Length: " + t.Minutes + " min · click for " + (TaskTags.NextLen(t.Minutes) == 0 ? "none" : TaskTags.NextLen(t.Minutes) + " min") : "No length · click to set one (" + Planner.DefaultMinutes + " min is assumed)") };
-            lenHost.MouseLeftButtonDown += (s, ev) =>
-            {
-                ev.Handled = true;
-                t.Minutes = TaskTags.NextLen(t.Minutes);
-                Save(); Rebuild();
-            };
+            var lenHost = new Border { Child = lenText, Background = Brushes.Transparent, Cursor = Cursors.Hand, Padding = new Thickness(0, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = Tip(hasLen ? "Time: " + t.Minutes + " min · click to change" : "No time set · click to set one (" + Planner.DefaultMinutes + " min is assumed)") };
+            lenHost.MouseLeftButtonDown += (s, ev) => { ev.Handled = true; change(); };
             sp.Children.Add(lenHost);
 
             // a missing length stays in view ("+ duration", faint) so it can be filled in later; unset effort

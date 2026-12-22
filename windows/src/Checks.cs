@@ -1,4 +1,4 @@
-﻿// Corner - energy check-ins (1 to 10), tuning the curve from them, and Full Mode.
+﻿// Corner - energy check-ins (1 to 10), tuning the curve from them (Personal.cs), and Full Mode.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -90,60 +90,44 @@ namespace Corner
 
     // ---------------------------------------------------------------- tuning the curve from the check-ins
 
-    /// Learns where the model is regularly too high or too low for you, by time since waking,
-    /// and returns a small correction. The curve takes it at each peak and at the dip only, and eases between them,
-    /// so it stays smooth (EnergyModel.Reshape in Energy.cs). Nothing is changed until there are enough check-ins.
+    /// The curve's tuning: the fit of your check-ins (Personal.cs), kept until something it was made from changes. The curve
+    /// takes the correction at each peak and at the dip only, and eases between them, so it stays smooth
+    /// (EnergyModel.Reshape in Energy.cs). Nothing is changed until there are enough check-ins.
     public static class Tuning
     {
-        public const int MinRatings = 12;      // check-ins needed before any correction is applied
+        public const int MinRatings = 5;       // check-ins needed before the curve and the percentage follow them
         public const int WindowDays = 60;      // only check-ins from the last this-many days are used
-        public const double Sigma = 1.25;      // hours; how far one check-in's influence spreads along the day (a peak or the dip is a few hours wide)
-        public const double Shrink = 1.5;      // caution: a spot needs about this many nearby check-ins before it moves half way
-        public const double MinCorrelation = 0.3; // below this your scores do not track the model enough to fit a slope
-        public const double MaxShift = 0.15;   // the most the curve may be moved at any point (the curve spans roughly 0.3)
-        public const double MinSpread = 0.05;  // if all your scores are nearly the same there is nothing to learn
+        public const double MaxShift = 0.20;   // the most the curve may be moved at any point (the curve spans roughly 0.3)
 
         public static int Count;               // check-ins available for tuning
 
-        public static Func<double, double> Build(IList<Feedback.Entry> all, DateTime now)
+        static Personal.Fit fit; static string made; // the fit in use, and what it was made from
+        static Dictionary<DateTime, EnergyDay> days; static string daysOf; // the model's curve for each day with check-ins, while the sleep log and the need stay the same
+
+        /// The fit of your check-ins as of now, or null while there are too few.
+        public static Personal.Fit Current(DateTime now)
         {
-            var r = all.Where(x => x.Score > 0 && x.Predicted > 0 && (now - x.At).TotalDays <= WindowDays).ToList();
-            Count = r.Count;
-            if (r.Count < MinRatings) return null;
-
-            // Scores (1-10) and the model (0-1) are on different scales: line them up by their averages and spreads.
-            var s = r.Select(x => (x.Score - 1) / 9.0).ToArray();
-            var p = r.Select(x => x.Predicted).ToArray();
-            double ms = s.Average(), mp = p.Average();
-            double sds = Math.Sqrt(s.Sum(v => (v - ms) * (v - ms)) / s.Length), sdp = Math.Sqrt(p.Sum(v => (v - mp) * (v - mp)) / p.Length);
-            if (sds < MinSpread || sdp < 1e-6) return null;
-            // score units per model unit: the fitted slope when your scores track the model at all, else the ratio of spreads
-            double cov = 0; for (int i = 0; i < s.Length; i++) cov += (s[i] - ms) * (p[i] - mp);
-            cov /= s.Length;
-            double corr = cov / (sds * sdp);
-            double scale = Math.Max(0.5, Math.Min(4, corr > MinCorrelation ? cov / (sdp * sdp) : sds / sdp));
-
-            var hours = r.Select(x => x.SinceWake).ToArray();
-            var miss = new double[r.Count]; // how far the model was off, in the model's own units
-            for (int i = 0; i < miss.Length; i++) miss[i] = (s[i] - ms) / scale - (p[i] - mp);
-
-            return t =>
+            var all = Feedback.Read(); var nights = SleepLog.Data.Nights; double need = Settings.Get("SleepNeed", EnergyModel.DefaultNeed);
+            long rated = 17, slept = 17;
+            foreach (var x in all) rated = unchecked(rated * 31 + x.At.Ticks + x.Score);
+            foreach (var n in nights) slept = unchecked(((slept * 31 + n.AsleepAt.Ticks) * 31 + n.WokeAt.Ticks) * 31 + (long)(n.TotalHours * 3600));
+            string sleep = slept + "|" + need, from = rated + "|" + sleep + "|" + SleepLog.Today(now).Ticks;
+            if (sleep != daysOf) { days = new Dictionary<DateTime, EnergyDay>(); daysOf = sleep; }
+            if (from != made)
             {
-                double w = 0, sum = 0;
-                for (int i = 0; i < miss.Length; i++)
-                {
-                    double k = Math.Exp(-(t - hours[i]) * (t - hours[i]) / (2 * Sigma * Sigma));
-                    w += k; sum += k * miss[i];
-                }
-                return Math.Max(-MaxShift, Math.Min(MaxShift, sum / (w + Shrink)));
-            };
+                var obs = Personal.Observe(all, nights, need, now, days);
+                Count = obs.Count; fit = Count < MinRatings ? null : Personal.Learn(obs); made = from;
+            }
+            return fit;
         }
 
-        /// The correction in use right now, or null ("Tune" = 0 in settings.json switches it off).
-        public static Func<double, double> Active(DateTime now)
+        public static bool On { get { return Settings.Get("Tune", 1) > 0.5; } } // "Tune" = 0 in settings.json switches it off
+
+        /// The correction for a day that starts at a given wake-up, or null.
+        public static Func<DateTime, Func<double, double>> Active(DateTime now)
         {
-            var fit = Build(Feedback.Read(), now);
-            return Settings.Get("Tune", 1) > 0.5 ? fit : null;
+            var f = Current(now);
+            return f == null || !On ? (Func<DateTime, Func<double, double>>)null : f.Correction;
         }
     }
 
@@ -445,7 +429,7 @@ namespace Corner
         void SwitchToFull()
         {
             shown = false; gen++; Hide();
-            full = true; paused = false; promptOnly = false; tray.Text = "Corner";
+            full = true; paused = false; promptOnly = false; addPicking = false; tray.Text = "Corner";
             var h = new WindowInteropHelper(this).EnsureHandle();
             SetWindowLong(h, -20, (GetWindowLong(h, -20) & ~0x80) | 0x40000); // an app window while in Full Mode
             ShowInTaskbar = true; Topmost = false;

@@ -182,31 +182,54 @@ enum Program {
         return sqrt(-2 * log(1 - u1)) * cos(2 * Double.pi * u2)
     }
 
-    /// A made-up person whose true need is known: each day's scores drop by `perHour` points for every hour their recent
-    /// sleep falls short of it. `lastNightOnly`: the drop follows last night alone instead of the last three nights.
-    static func sleeper(_ rng: NetRandom, _ day: Date, _ trueNeed: Double, _ days: Int, _ sleepMean: Double, _ sleepSd: Double,
-                        _ perHour: Double, _ noise: Double, _ lastNightOnly: Bool, perDay: Int = 0) -> Sleepers {
+    /// A made-up person whose true need is known. A night they wake from by themselves lasts about that long, longer when recent
+    /// nights were short and shorter after a late bedtime; on the other days an alarm at about the same clock time ends it
+    /// first. `alarmDays`: share of days with an alarm. `marked`: share of nights where the check-in said which.
+    /// Scores drop by `perHour` points for every hour recent sleep falls short of the need.
+    static func sleeper(_ rng: NetRandom, _ day: Date, _ trueNeed: Double, _ days: Int, _ alarmDays: Double, _ alarmAt: Double,
+                        _ marked: Double, _ perHour: Double, looseAlarm: Double = 0.3) -> Sleepers {
         var nights: [Night] = []
         var checks: [Feedback.Entry] = []
         var lens: [Double] = []
-        var i = days - 1
-        while i >= 0 {
-            let len = max(4.5, min(10.5, sleepMean + sleepSd * gauss(rng)))
-            let wake = day.addingDays(-i).addingHours(7).addingMinutes(NetFormat.round(20 * gauss(rng)))
-            nights.append(Night.make(wake.addingMinutes(-NetFormat.round(len * 60)), wake, assumed: false))
-            lens.append(nights[nights.count - 1].hours)
-            let k = lens.count - 1
-            let recent: Double = (lastNightOnly || k < 2) ? lens[k] : 0.5 * lens[k] + 0.3 * lens[k - 1] + 0.2 * lens[k - 2]
-            let drop = perHour * max(0, trueNeed - recent)
-            let count = perDay > 0 ? perDay : 3 + rng.next(3)
-            for _ in 0..<count {
-                let t = 1 + rng.nextDouble() * 13
-                let usual: Double = 6.8 + 1.3 * cos(2 * Double.pi * (t - 3) / 12) - 0.08 * t // a morning peak, an afternoon dip, an evening rise
-                let g = gauss(rng)
-                let score = Int(max(1, min(10, NetFormat.round(usual - drop + noise * g))))
-                checks.append(Feedback.Entry(at: wake.addingHours(t), score: score, predicted: 0.5, sinceWake: t))
+        let rebound: Double = 0.2 + 1.6 * rng.nextDouble()
+        let spread: Double = 0.4 + 0.55 * rng.nextDouble()
+        let late: Double = 0.6 * rng.nextDouble()
+        let bedMean: Double = alarmAt - trueNeed - 0.2 + 1.7 * rng.nextDouble()
+        let bedSd: Double = 0.4 + 0.6 * rng.nextDouble()
+        for i in stride(from: days - 1, through: 0, by: -1) {
+            let bed: Double = bedMean + bedSd * gauss(rng)
+            var sum = 0.0
+            var w = 0.0
+            for j in stride(from: 1, through: min(14, lens.count), by: 1) {
+                let q: Double = exp(-Double(j) / 4.0)
+                sum += q * lens[lens.count - j]
+                w += q
             }
-            i -= 1
+            let recent: Double = w > 0 ? sum / w : trueNeed - 0.5
+            var len: Double = trueNeed + rebound * max(0, min(2, trueNeed - recent)) - late * (bed - bedMean)
+            len += spread * gauss(rng)
+            var by: Int = Night.bySelf
+            if rng.nextDouble() < alarmDays {
+                let cut: Double = alarmAt + looseAlarm * gauss(rng) - bed
+                if cut < len { len = cut; by = Night.woken }
+            }
+            len = max(3.5, min(11.5, len))
+            lens.append(len)
+            let on: Date = day.addingDays(-i)
+            let from: Date = on.addingMinutes(NetFormat.round(bed * 60))
+            let n: Night = Night.make(from, from.addingMinutes(NetFormat.round(len * 60)), assumed: false)
+            if n.wokeAt.dateOnly != on { continue }
+            if rng.nextDouble() < marked { n.wokeBy = by }
+            nights.append(n)
+            let k = lens.count - 1
+            let felt: Double = k < 2 ? len : 0.5 * lens[k] + 0.3 * lens[k - 1] + 0.2 * lens[k - 2]
+            for _ in 0..<3 {
+                let t: Double = 1 + rng.nextDouble() * 13
+                let usual: Double = 7.2 + 1.3 * cos(2 * Double.pi * (t - 3) / 12) - 0.08 * t // a morning peak, an afternoon dip, an evening rise
+                let drop: Double = perHour * max(0, trueNeed - felt)
+                let score = Int(max(1, min(10, NetFormat.round(usual - drop + gauss(rng)))))
+                checks.append(Feedback.Entry(at: n.wokeAt.addingHours(t), score: score, predicted: 0.5, sinceWake: t))
+            }
         }
         return Sleepers(nights: nights, checks: checks)
     }
@@ -214,62 +237,52 @@ enum Program {
     static func sim() {
         let day = CornerTime.make(2026, 11, 21)!
         let now = day.addingHours(23)
-        print("Sleep-need estimate on simulated sleepers (300 each). ready = a figure was suggested; of those: average error, share within 30 min, share off by more than 45 min.")
-        func run(_ name: String, _ trueNeed: Double, _ days: Int, _ mean: Double, _ sd: Double, _ perHour: Double, _ noise: Double, _ lastOnly: Bool) {
-            var ready = 0
-            var close = 0
-            var far = 0
-            var err = 0.0
-            var noteKeys: [String] = []
-            var notes: [String: Int] = [:]
-            for seed in 1...300 {
-                let sl = sleeper(NetRandom(seed), day, trueNeed, days, mean, sd, perHour, noise, lastOnly)
-                let r = NeedEstimate.build(sl.nights, sl.checks, now)
-                if !r.ready {
-                    let key = String(r.note.prefix(34))
-                    if notes[key] == nil { noteKeys.append(key); notes[key] = 0 }
-                    notes[key] = (notes[key] ?? 0) + 1
-                    continue
+        let people = 200
+        print("Sleep-need estimate on made-up sleepers (" + String(people) + " each, needs spread around 8h12). miss = average distance of the figure from the truth; range = how often the likely range holds it (80% is right).")
+        func run(_ name: String, _ alarmDays: Double, _ marked: Double, _ perHour: Double, _ loose: Double) {
+            for days in [14, 30, 60] {
+                var ready = 0
+                var far = 0
+                var hold = 0
+                var miss = 0.0
+                var eight = 0.0
+                var width = 0.0
+                for seed in 1...people {
+                    let rng = NetRandom(seed * 131)
+                    let trueNeed: Double = max(6.3, min(9.9, 8.2 + 0.75 * gauss(rng)))
+                    let alarmAt: Double = 5.5 + 3 * rng.nextDouble()
+                    let sl = sleeper(rng, day, trueNeed, days, alarmDays, alarmAt, marked, perHour, looseAlarm: loose)
+                    let r = NeedEstimate.build(sl.nights, sl.checks, now)
+                    let t: Double = max(NeedEstimate.floor, trueNeed)
+                    let e: Double = abs(r.need - t)
+                    miss += e
+                    eight += abs(EnergyModel.defaultNeed - t)
+                    width += r.high - r.low
+                    if r.low - 0.01 <= t && t <= r.high + 0.01 { hold += 1 }
+                    if r.ready { ready += 1; if e > 0.75 { far += 1 } }
                 }
-                ready += 1
-                let e = abs(r.need - max(NeedEstimate.floor, trueNeed))
-                err += e
-                if e <= 0.5 + 1e-9 { close += 1 }
-                if e > 0.75 + 1e-9 { far += 1 }
-            }
-            var line = "  " + padRight(name, 46) + " ready " + padLeft(String(ready * 100 / 300), 3) + "%"
-            if ready > 0 {
-                line += "  avg error " + f(err / Double(ready) * 60, 0) + " min, within 30 min " + String(close * 100 / ready) + "%, off >45 min " + String(far * 100 / ready) + "%"
-            }
-            print(line)
-            let ordered = Array(noteKeys.enumerated()).sorted { x, y in
-                let vx = notes[x.element] ?? 0
-                let vy = notes[y.element] ?? 0
-                if vx != vy { return vx > vy }
-                return x.offset < y.offset
-            }
-            for entry in ordered {
-                let v = notes[entry.element] ?? 0
-                print("        not ready " + padLeft(String(v * 100 / 300), 3) + "%: " + entry.element + "...")
+                let ppl = Double(people)
+                var line: String = "  " + padRight(name + ", " + String(days) + " days", 52)
+                line += " miss " + padLeft(f(miss / ppl * 60, 0), 2) + " min (always 8h: " + f(eight / ppl * 60, 0) + "), range "
+                line += String(hold * 100 / people) + "%, " + f(width / ppl * 60, 0) + " min wide, suggested " + String(ready * 100 / people)
+                line += "%, of those off by >45 min " + String(ready > 0 ? far * 100 / ready : 0) + "%"
+                print(line)
             }
         }
-        run("need 7h30, 14 days, varied nights", 7.5, 14, 7.3, 0.9, 1.2, 1.0, false)
-        run("need 7h30, 28 days, varied nights", 7.5, 28, 7.3, 0.9, 1.2, 1.0, false)
-        run("need 7h30, 56 days, varied nights", 7.5, 56, 7.3, 0.9, 1.2, 1.0, false)
-        run("need 7h30, 28 days, follows last night only", 7.5, 28, 7.3, 0.9, 1.2, 1.0, true)
-        run("need 7h30, 28 days, noisier scores", 7.5, 28, 7.3, 0.9, 1.2, 1.6, false)
-        run("need 7h30, 28 days, weak effect", 7.5, 28, 7.3, 0.9, 0.6, 1.0, false)
-        run("need 8h30, 28 days, sleeps 7h20 on average", 8.5, 28, 7.3, 0.9, 1.2, 1.0, false)
-        run("need 7h30, 28 days, nights all alike", 7.5, 28, 7.3, 0.3, 1.2, 1.0, false)
-        run("need 6h15 (below the floor), 28 days", 6.25, 28, 7.0, 0.9, 1.2, 1.0, false)
-        run("sleep makes no difference, 28 days", 7.5, 28, 7.3, 0.9, 0.0, 1.0, false)
-        run("sleep makes no difference, 56 days", 7.5, 56, 7.3, 0.9, 0.0, 1.0, false)
+        run("alarm 5 days in 7, marked", 5 / 7.0, 1, 0, 0.3)
+        run("alarm 5 days in 7, not marked", 5 / 7.0, 0, 0, 0.3)
+        run("alarm every day, marked", 1, 1, 0, 0.3)
+        run("alarm every day, not marked", 1, 0, 0, 0.3)
+        run("up at about the same time every day, not marked", 1, 0, 0, 0.8)
+        run("never an alarm, marked", 0, 1, 0, 0.3)
+        run("never an alarm, not marked", 0, 0, 0, 0.3)
+        run("alarm 5 days in 7, half marked, scores follow", 5 / 7.0, 0.5, 1.2, 0.3)
     }
 
     /// Fills the data folder (CORNER_DATA) with 40 days of a made-up sleeper who needs 7h30, to render the suggestion.
     static func seed() {
         let today = Date().dateOnly
-        let sl = sleeper(NetRandom(7), today, 7.5, 40, 7.3, 0.9, 1.5, 0.4, false, perDay: 5)
+        let sl = sleeper(NetRandom(7), today, 7.5, 40, 5 / 7.0, 7, 1, 1.2)
         for x in sl.nights { SleepLog.record(x) }
         var text = "time,score,predicted,hours_since_wake,active_min_today,active_min_session\r\n"
         let cutoff = today.addingHours(15)
@@ -279,6 +292,191 @@ enum Program {
         let path = NSString(string: Store.dir).appendingPathComponent("checkins.csv")
         try? text.write(toFile: path, atomically: true, encoding: .utf8)
         print(NeedEstimate.build(sl.nights, sl.checks, cutoff).note)
+    }
+
+    // ------------------------------------------------------------------ 4d. your own curve, learned from the check-ins (Personal.swift)
+
+    static func personalChecks(_ day: Date, _ need: Double) {
+        print("== 4d. Your own curve and percentage (Personal.cs)")
+        let nights: [Night] = repeatNights(T(23, 0), T(7, 0), 30, day)
+        let now: Date = day.addingHours(22)
+        let plain: EnergyDay = EnergyModel.build(nights, need: need, day: day)!
+        func rate(_ says: (Date, Double) -> Double, _ days: Int) -> [Feedback.Entry] {
+            var l: [Feedback.Entry] = []
+            for i in stride(from: days, through: 1, by: -1) {
+                let on: Date = day.addingDays(-i)
+                let e: EnergyDay = EnergyModel.build(nights, need: need, day: on)!
+                for t in [1.5, 4, 7, 10, 13] {
+                    let at: Date = on.addingHours(7 + t)
+                    let c: Double = e.rawAt(at)
+                    let score = Int(max(1, min(10, NetFormat.round(says(at, c)))))
+                    l.append(Feedback.Entry(at: at, score: score, predicted: c, sinceWake: t))
+                }
+            }
+            return l
+        }
+        func fit(_ l: [Feedback.Entry]) -> Personal.Fit? { return Personal.learn(Personal.observe(l, nights, need, now)) }
+        check("no check-ins: nothing learned", fit([]) == nil)
+
+        let same: Personal.Fit = fit(rate({ (_, c) in 7 + 9 * (c - 0.4) }, 20))!
+        let sameC = same.correction(plain.wake)
+        var big = 0.0
+        for i in 1...30 { big = max(big, abs(sameC(Double(i) * 0.5))) }
+        check("scores that follow the model: the curve is left as it is, within what whole-number scores can say (half a point is 0.055)", big < 0.055, "largest change " + f(big, 3))
+
+        // an evening person: rates low in the morning and high in the evening
+        let owl: Personal.Fit = fit(rate({ (at, c) in 7 + 9 * (c - 0.4) + 0.25 * Double(at.hour - 14) }, 20))!
+        let owlC = owl.correction(plain.wake)
+        let tuned: EnergyDay = EnergyModel.build(nights, need: need, day: day, tuned: { w in owl.correction(w) })!
+        let at20: Date = day.addingHours(20)
+        let at9: Date = day.addingHours(9)
+        let tunedGap: Double = tuned.allAt(at20) - tuned.allAt(at9)
+        let plainGap: Double = plain.allAt(at20) - plain.allAt(at9)
+        check("fresher in the evening than the model says: the evening is lifted against the morning", owlC(12) > owlC(2) + 0.08 && tunedGap > plainGap + 0.05,
+              f(owlC(2), 3) + " at 2 h, " + f(owlC(12), 3) + " at 12 h")
+        var within = true
+        for i in 0..<48 where abs(owlC(Double(i) * 0.5)) > Tuning.maxShift + 1e-12 { within = false }
+        check("no point moves by more than MaxShift", within)
+
+        // the percentage follows how high you rate yourself, which the shape of the curve cannot show
+        let high: Personal.Fit = fit(rate({ (_, c) in 8.5 + 6 * (c - 0.4) }, 20))!
+        let e: EnergyDay = EnergyModel.build(nights, need: need, day: day, tuned: { w in high.correction(w) })!
+        let at: Date = day.addingHours(14)
+        let level: Double = e.allAt(at)
+        let shown: Double = Personal.percent(high, level, e.wake, at, [])
+        let want: Double = (8.5 + 6 * (plain.rawAt(at) - 0.4) - 1) / 9
+        check("someone who rates themselves high all day: the percentage is what they would say", abs(shown - want) < 0.06,
+              "shown " + f(shown * 100, 0) + "%, they would say " + f(want * 100, 0) + "%, the bare curve " + f(level * 100, 0) + "%")
+        let typed: [Calibration.Entry] = [Calibration.Entry(at: at, model: level, felt: 0.40)]
+        let t0: Double = Personal.percent(high, level, e.wake, at, typed)
+        let t5: Double = Personal.percent(high, level, e.wake, at.addingDays(5), typed)
+        let u5: Double = Personal.percent(high, level, e.wake, at.addingDays(5), [])
+        check("40% typed in: shown close to 40% at once", abs(t0 - 0.40) < 0.05, f(t0 * 100, 0) + "%")
+        check("...and forgotten five days later", abs(t5 - u5) < 0.01, f(t5 * 100, 0) + "% against " + f(u5 * 100, 0) + "%")
+
+        // tonight's bedtime: the middle of the last few, not last night's alone
+        var lateNights: [Night] = repeatNights(T(23, 0), T(7, 0), 14, day.addingDays(-1))
+        lateNights.append(SleepLog.build(asleep: T(2, 30), woke: T(8, 0), day: day)!)
+        let lateBed: Date = EnergyModel.build(lateNights, need: need, day: day)!.bed
+        check("one late night (02:30): tonight's bedtime is still 23:00", lateBed == day.addingHours(23), c(lateBed))
+        var mix: [Night] = repeatNights(T(23, 40), T(7, 0), 2, day.addingDays(-3))
+        mix.append(contentsOf: repeatNights(T(0, 20), T(7, 0), 3, day))
+        let mixBed: Date = EnergyModel.build(mix, need: need, day: day)!.bed
+        check("bedtimes on both sides of midnight (23:40 and 00:20): the middle one, 00:20", mixBed == day.addingDays(1).addingMinutes(20), c(mixBed))
+    }
+
+    // ------------------------------------------------------------------ adding a task (AddTask.swift, TaskTags)
+
+    static func addChecks(_ day: Date) {
+        func lenOf(_ s: String) -> String {
+            let x = TaskTags.extract(s)
+            return String(x.minutes) + "|" + x.text
+        }
+        print("")
+        print("Adding a task: energy and time")
+        let long1: Bool = lenOf("Report 1h30") == "90|Report" && lenOf("Report 1h30m") == "90|Report" && lenOf("Report 1h 30m draft") == "90|Report draft"
+        let long2: Bool = lenOf("Report 2h 5 min") == "125|Report" && lenOf("Report 2h 5 pages") == "120|Report 5 pages" && lenOf("Call in 1h30") == "0|Call in 1h30"
+        check("hours and minutes as typed: 1h30, 1h30m, 1h 30m, 2h 5 min; not \"in 1h30\"", long1 && long2,
+              lenOf("Report 1h 30m draft") + " " + lenOf("Report 2h 5 min") + " " + lenOf("Call in 1h30"))
+        let d1: String = TaskTags.drop("Report !high 45m tomorrow", energyTag: true)
+        let d2: String = TaskTags.drop("Report !high 45m tomorrow", energyTag: false)
+        let d3: String = TaskTags.drop("Report 1h30 ", energyTag: false)
+        let d4: String = TaskTags.drop("Report ", energyTag: false)
+        check("pressing a button takes the typed tag out of the title, and only that",
+              d1 == "Report 45m tomorrow" && d2 == "Report !high tomorrow" && d3 == "Report " && d4 == "Report ", "[" + d1 + "] [" + d3 + "]")
+        let tasks: [TaskItem] = [TaskItem(id: "1", title: "Water plants"), TaskItem(id: "2", title: "Essay", energy: "high", minutes: 90)]
+        func row(_ title: String, _ effort: String?, _ planned: Int, _ ago: Int, _ kind: String? = nil) -> WorkRow {
+            return WorkRow(start: day.addingDays(-ago), title: title, effort: effort, kind: kind, planned: planned)
+        }
+        let log: [WorkRow] = [row("Water plants", "low", 30, 9), row("water  Plants", "medium", 45, 2), row("Water plants", nil, 0, 1),
+                              row("Essay", "low", 15, 1), row("Gym", "high", 60, 1, "physical")]
+        let routines: [Routine] = [Routine(title: "Stretch", energy: "low", minutes: 5)]
+        func was(_ title: String) -> String {
+            guard let w = LastTime.find(title, tasks, log, routines) else { return "-" }
+            return (w.energy ?? "") + " " + String(w.minutes) + (w.kind == nil ? "" : " " + (w.kind ?? ""))
+        }
+        check("a task done before brings its latest energy and time; one in the list first, then the logs, then routines",
+              was("Water Plants ") == "medium 45" && was("essay") == "high 90" && was("gym") == "high 60 physical" && was("stretch") == "low 5",
+              was("Water Plants ") + ", " + was("essay") + ", " + was("gym") + ", " + was("stretch"))
+        check("a new title, part of an old one, or nothing brings nothing", was("Water") == "-" && was("Water plants again") == "-" && was("") == "-" && LastTime.find("Gym", [], [], []) == nil)
+        var big: [WorkRow] = []
+        for n in 0..<20000 {
+            big.append(WorkRow(start: day.addingTimeInterval(-60 * Double(n)), title: "Some task number " + String(n % 500), effort: "low", planned: 30))
+        }
+        let began = Date()
+        _ = LastTime.find("Essay chapter 4", tasks, big, routines)
+        let took = Int(Date().timeIntervalSince(began) * 1000)
+        check("looking it up stays quick while typing (20,000 rows of history)", took < 60, String(took) + " ms")
+    }
+
+    // ------------------------------------------------------------------ shifts and fixed blocks (Shifts.swift)
+
+    static func shiftChecks() {
+        print("")
+        print("Shifts and fixed blocks")
+        let sbDay = CornerTime.make(2026, 12, 14)! // a Monday
+        let next: Date = sbDay.addingDays(1)
+        func stamp(_ d: Date) -> String { return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.dayOfWeek] + " " + c(d) }
+        let a = FixedBlock(id: "a")
+        let aOk: Bool = FixedBlocks.apply(a, "Clinic mon,wed 9:00-13:00", sbDay)
+        check("\"Clinic mon,wed 9:00-13:00\" is a weekly block, not a shift",
+              aOk && a.title == "Clinic" && a.days == "mon,wed" && a.start == "09:00" && a.end == "13:00" && !a.shift, FixedBlocks.format(a))
+        let b = FixedBlock(id: "b")
+        let bOk: Bool = FixedBlocks.apply(b, "Night shift tomorrow 20:00-08:00", sbDay)
+        let bEnd: Date = FixedBlocks.on(b, next).to
+        check("\"Night shift tomorrow 20:00-08:00\" is a shift on the next day, ending the morning after",
+              bOk && b.title == "Night shift" && b.days == "2026-12-15" && b.shift && bEnd == CornerTime.make(2026, 12, 16, 8, 0)!, FixedBlocks.format(b))
+        let call = FixedBlock(id: "c")
+        let cOk: Bool = FixedBlocks.apply(call, "On call 2026-12-16 8:00-8:00", sbDay)
+        let cSpan: BlockSpan = FixedBlocks.on(call, sbDay.addingDays(2))
+        check("\"On call 2026-12-16 8:00-8:00\" is a 24-hour shift", cOk && call.shift && cSpan.to.timeIntervalSince(cSpan.from) / 3600 == 24, FixedBlocks.format(call))
+        let d = FixedBlock(id: "d")
+        let dOk: Bool = FixedBlocks.apply(d, "Surgery weekdays 9-5", sbDay)
+        check("\"Surgery weekdays 9-5\" reads 5 as 17:00", dOk && d.start == "09:00" && d.end == "17:00" && d.days == "weekdays", FixedBlocks.format(d))
+        let e = FixedBlock(id: "e")
+        check("a line with no hours is refused", !FixedBlocks.apply(e, "Rounds on monday", sbDay) && e.title.isEmpty)
+        let g = FixedBlock(id: "f")
+        let gOk: Bool = FixedBlocks.apply(g, FixedBlocks.format(b), sbDay)
+        check("a typed line survives Format and Apply again", gOk && g.title == b.title && g.days == b.days && g.start == b.start && g.end == b.end && g.shift)
+
+        let saved: BlockData? = FixedBlocks.data
+        let night = FixedBlock(id: "n1", title: "Night shift", start: "20:00", end: "08:00", days: "2026-12-14", shift: true)
+        FixedBlocks.data = BlockData()
+        check("no shifts: 05:00 belongs to the new day", SleepLog.today(next.addingHours(5)) == next)
+        FixedBlocks.data = BlockData(blocks: [night])
+        check("during a night shift, 05:00 still belongs to the day the shift started", SleepLog.today(next.addingHours(5)) == sbDay)
+        check("two hours after the shift ends it is the new day", SleepLog.today(next.addingHours(10.5)) == next)
+
+        let nights: [Night] = repeatNights(T(23, 0), T(7, 0), 7, sbDay)
+        FixedBlocks.data = BlockData()
+        let plain: EnergyDay = EnergyModel.build(nights, need: 8, day: sbDay)!
+        FixedBlocks.data = BlockData(blocks: [night])
+        let first: EnergyDay = EnergyModel.build(nights, need: 8, day: sbDay)!
+        describe("first night shift", first)
+        check("a night shift tonight: bed is 45 minutes after it ends (08:45), not 23:00",
+              plain.bed == sbDay.addingHours(23) && first.bed == next.addingHours(8.75) && first.shiftBed, c(plain.bed) + " -> " + stamp(first.bed))
+        let small: Double = first.at(next.addingHours(5))
+        let evening: Double = first.at(sbDay.addingHours(21))
+        check("and the curve is lowest in the small hours of the shift", small < evening && small < first.at(sbDay.addingHours(10)), "21:00 " + f(evening, 2) + ", 05:00 " + f(small, 2))
+        var after: [Night] = nights
+        after.append(SleepLog.build(asleep: T(9, 0), woke: T(15, 0), day: next)!)
+        let off: EnergyDay = EnergyModel.build(after, need: 8, day: next)!
+        describe("day off after it", off)
+        check("the day after a night shift, with nothing on tonight: up at 15:00, bed at the usual 23:00",
+              off.wake == next.addingHours(15) && off.bed == next.addingHours(23) && off.nightsInRow == 1, stamp(off.bed))
+        FixedBlocks.data = BlockData(blocks: [night, FixedBlock(id: "n2", title: "Night shift", start: "20:00", end: "08:00", days: "2026-12-15", shift: true)])
+        let second: EnergyDay = EnergyModel.build(after, need: 8, day: next)!
+        describe("second night shift", second)
+        check("a second night shift: bed after it ends, and the rhythm may move further than on a day schedule",
+              second.bed == sbDay.addingDays(2).addingHours(8.75) && second.nightsInRow == 1, stamp(second.bed))
+
+        FixedBlocks.data = BlockData(blocks: [FixedBlock(id: "k", title: "Clinic", start: "09:00", end: "13:00", days: "daily")])
+        let plan: [PlanItem] = Planner.plan([task("Write concept", "high", 90), task("Emails", "low", 30), task("Review", "medium", 45)], energy: plain, routines: nil, now: sbDay.addingHours(7))
+        printPlan(plain, plan)
+        let clinicFrom: Date = sbDay.addingHours(9)
+        let clinicTo: Date = sbDay.addingHours(13)
+        check("Plan places nothing inside the clinic block", plan.allSatisfy { x in x.placed && (x.start.addingMinutes(x.minutes) <= clinicFrom || x.start >= clinicTo) })
+        FixedBlocks.data = saved
     }
 
     static func main() {
@@ -650,7 +848,7 @@ enum Program {
         }
 
         if let real = real {
-            let mine = [task("Writing", "high", 90), task("VO in 11 Labs", "medium", 30), task("Emails", "low", 20), task("Tidy desk", nil, 0)]
+            let mine = [task("Essay", "high", 90), task("VO in 11 Labs", "medium", 30), task("Emails", "low", 20), task("Tidy desk", nil, 0)]
             let p3 = Planner.plan(mine, energy: real, routines: nil, now: real.wake.addingMinutes(20))
             print("  real night, planned 20 min after waking; zones " + z(real.peak1) + " / " + z(real.dip) + " / " + z(real.peak2) + ", groggy until " + c(real.groggyUntil))
             printPlan(real, p3)
@@ -662,7 +860,7 @@ enum Program {
         // the seeded routine chain from the brief: voice-over -> transcript -> studio first, then Writing on the peak
         let rs: [Routine] = [
             Routine(id: "r1", title: "Voice-over", energy: "low", minutes: 20, prefer: "early"), Routine(id: "r2", title: "Transcript", energy: "low", minutes: 2, after: "r1"),
-            Routine(id: "r3", title: "Studio start", energy: "medium", minutes: 15, after: "r2"), Routine(id: "r5", title: "Writing", energy: "high", minutes: 90),
+            Routine(id: "r3", title: "Studio start", energy: "medium", minutes: 15, after: "r2"), Routine(id: "r5", title: "Essay", energy: "high", minutes: 90),
             Routine(id: "r6", title: "Workout", energy: "high", kind: "physical", minutes: 20), Routine(id: "r7", title: "YouTube Watch Later", energy: "medium", minutes: 20, prefer: "dip"),
         ]
         let rt = rs.map { r in TaskItem(id: newId(), title: r.title, energy: r.energy, minutes: r.minutes, kind: r.kind, routine: r.id, routineDay: "2026-11-21") }
@@ -720,7 +918,7 @@ enum Program {
         // a 90-minute high task planned when only part of the first peak is left: offered as two sessions, one per peak
         do {
             let spAt = en.peak1!.to.addingMinutes(-60) // an hour of the first peak left
-            let wr = task("Writing", "high", 90)
+            let wr = task("Essay", "high", 90)
             let spOne = Planner.propose([wr], energy: en, routines: nil, now: spAt, keepStarted: false, split: nil)
             var spLine = "  90m high task with 60m of the first peak left: "
             spLine += spOne.map { x in x.placed ? EnergyDay.clock(x.start) : "--" }.joined(separator: ", ")
@@ -744,9 +942,9 @@ enum Program {
             var spEven = false
             if let x1 = s1, let x2 = s2 { spEven = x1.minutes == 45 && x2.minutes == 45 }
             check("split: as even as the peaks allow (45 + 45 here)", spEven)
-            let spEarly = Planner.propose([task("Writing", "high", 90)], energy: en, routines: nil, now: en.wake, keepStarted: false, split: nil)
+            let spEarly = Planner.propose([task("Essay", "high", 90)], energy: en, routines: nil, now: en.wake, keepStarted: false, split: nil)
             check("split: not offered when the task fits wholly on the first peak", spEarly[0].placed && !spEarly[0].canSplit)
-            let spLate = Planner.propose([task("Writing", "high", 90)], energy: en, routines: nil, now: en.peak1!.to.addingMinutes(10), keepStarted: false, split: nil)
+            let spLate = Planner.propose([task("Essay", "high", 90)], energy: en, routines: nil, now: en.peak1!.to.addingMinutes(10), keepStarted: false, split: nil)
             check("split: not offered once the first peak is over", !spLate[0].canSplit)
             let shortT = Planner.propose([task("Short", "high", 50)], energy: en, routines: nil, now: spAt.addingMinutes(30), keepStarted: false, split: nil)
             check("split: not offered for a task under two sessions' worth (" + String(2 * Planner.minSession) + "m)", !shortT[0].canSplit)
@@ -794,10 +992,10 @@ enum Program {
                 if let d = due { t.setDue(d, hasTime: true) }
                 return t
             }
-            var hiTasks: [TaskItem] = [tk("Email", "low", nil), tk("Writing", "high", cNow.addingHours(6)), tk("Report", "high", nil)]
+            var hiTasks: [TaskItem] = [tk("Email", "low", nil), tk("Essay", "high", cNow.addingHours(6)), tk("Report", "high", nil)]
             let hiPick: TaskItem? = FeelPlan.highNow(hiTasks, felt: 0.63, shown: 30, now: cNow, inTask: false)
             var hiPickOk = false
-            if let picked = hiPick { hiPickOk = picked.title == "Writing" }
+            if let picked = hiPick { hiPickOk = picked.title == "Essay" }
             check("energy now: offers the high-effort task timed later today", hiPickOk)
             check("energy now: no offer when you feel only a little above the counter", FeelPlan.highNow(hiTasks, felt: 0.63, shown: 55, now: cNow, inTask: false) == nil)
             check("energy now: no offer when you feel low", FeelPlan.highNow(hiTasks, felt: 0.40, shown: 10, now: cNow, inTask: false) == nil)
@@ -851,46 +1049,74 @@ enum Program {
             check("days.csv reads back what was written", back.count == 1 && back[0].done == 2 && back[0].tasks == 5 && back[0].totalBy[2] == 2 && back[0].highDoneOnPeak == 1)
         }
 
+        personalChecks(day, need)
+
         // ------------------------------------------------------------------ 5. sleep-need suggestion
-        print("== 5. Sleep-need suggestion (simulated sleepers with a known need; \"run.ps1 sim\" runs 300 of each)")
+        print("== 5. Sleep-need estimate (simulated sleepers with a known need; \"run.ps1 sim\" runs 200 of each)")
         let late23 = day.addingHours(23)
-        func sleeperResult(_ trueNeed: Double, _ days: Int, _ mean: Double, _ sd: Double, _ perHour: Double, _ noise: Double, _ seed: Int) -> NeedEstimate.Result {
-            let sl = sleeper(NetRandom(seed), day, trueNeed, days, mean, sd, perHour, noise, false, perDay: 5)
+        func sleeperResult(_ seed: Int, _ trueNeed: Double, _ days: Int, _ alarmDays: Double, _ marked: Double) -> NeedEstimate.Result {
+            let sl = sleeper(NetRandom(seed), day, trueNeed, days, alarmDays, 7, marked, 0)
             return NeedEstimate.build(sl.nights, sl.checks, late23)
         }
-        let clear = sleeperResult(7.5, 56, 7.3, 0.9, 1.5, 0.4, 7)
-        check("clear case (need 7h30, 56 days): suggests within 15 min, range contains 7h30", clear.ready && abs(clear.need - 7.5) <= 0.25 + 1e-9 && clear.low <= 7.5 && clear.high >= 7.5, clear.note)
-        var hit = 0
-        var ready5 = 0
-        for seed in 1...40 {
-            let r = sleeperResult(7.5, 56, 7.3, 0.9, 1.5, 0.4, seed)
-            if r.ready {
-                ready5 += 1
-                if abs(r.need - 7.5) <= 0.5 + 1e-9 { hit += 1 }
+        let clear = sleeperResult(7, 8.5, 45, 5 / 7.0, 1)
+        check("needs 8h30, 45 marked nights: suggests within 30 min, range contains 8h30", clear.ready && abs(clear.need - 8.5) <= 0.5 + 1e-9 && clear.low <= 8.5 && clear.high >= 8.5, clear.note)
+        for sn in [7.25, 8.0, 9.0] {
+            var snReady = 0
+            var snFar = 0
+            var snHold = 0
+            var snMiss = 0.0
+            for seed in 1...40 {
+                let r = sleeperResult(seed, sn, 45, 5 / 7.0, 1)
+                snMiss += abs(r.need - sn) / 40
+                if r.low - 0.01 <= sn && sn <= r.high + 0.01 { snHold += 1 }
+                if r.ready { snReady += 1; if abs(r.need - sn) > 0.75 { snFar += 1 } }
             }
+            check("40 people who need " + f(sn, 2) + " h, alarm 5 days in 7, marked: most get a figure, none off by more than 45 min", snReady >= 30 && snFar == 0 && snMiss <= 0.35,
+                  String(snReady) + " suggested, miss " + f(snMiss * 60, 0) + " min on average, range holds the truth for " + String(snHold))
         }
-        check("40 clear cases: most get a figure, and every figure is within 30 min", ready5 >= 30 && hit == ready5, String(ready5) + " of 40 suggested, " + String(hit) + " within 30 min")
-        let few = sleeperResult(7.5, 10, 7.3, 0.9, 1.5, 0.4, 7)
-        check("10 days: nothing suggested, and it says how many days it has", !few.ready && few.days == 10 && few.note.contains("10 so far"), few.note)
-        let flat = sleeperResult(7.5, 56, 7.3, 0.9, 0.0, 0.8, 7)
-        check("scores that do not follow sleep: nothing suggested", !flat.ready, flat.note)
-        let under = sleeperResult(9.25, 56, 7.2, 0.6, 1.5, 0.4, 7)
-        check("someone who never gets enough: no figure, told they may need more", !under.ready && under.note.contains("may need more"), under.note)
+        var unReady = 0
+        var unMean = 0.0
+        for seed in 1...40 {
+            let r = sleeperResult(seed, 8.5, 45, 1, 0)
+            if r.ready { unReady += 1 }
+            unMean += r.need / 40
+        }
+        check("an alarm every day and nothing marked: a figure is shown but never suggested", unReady == 0 && unMean > 7.5, "average figure " + f(unMean, 2) + " h for a need of 8.50")
+        do {
+            let sl = sleeper(NetRandom(3), day, 9, 45, 1, 6, 1, 0)
+            let snAvg: Double = average(sl.nights.map { $0.hours })
+            let r = NeedEstimate.build(sl.nights, sl.checks, late23)
+            check("always cut short by an alarm: the estimate is above what they get, not equal to it", r.need >= snAvg + 0.25, "sleeps " + f(snAvg, 2) + ", " + r.note)
+            for x in sl.nights { x.assumed = true }
+            check("assumed nights (skipped mornings) are not used", NeedEstimate.build(sl.nights, sl.checks, late23).nights == 0)
+        }
+        let few = sleeperResult(7, 8.5, 10, 5 / 7.0, 1)
+        check("10 days: not suggested, and it says from how many nights", !few.ready && few.need > 0 && few.nights <= 10 && few.note.contains("once 14 nights"), few.note)
+        let none = NeedEstimate.build([], [], late23)
+        check("no nights: no figure, and it says so", !none.ready && none.need == 0 && none.note.contains("None are entered"), none.note)
         var lowBall = 0
         for seed in 1...40 {
-            let r = sleeperResult(6.25, 56, 7.0, 0.9, 1.5, 0.4, seed)
-            if r.ready && r.need < NeedEstimate.floor - 1e-9 { lowBall += 1 }
+            let r = sleeperResult(seed, 6.25, 45, 0, 1)
+            if r.need < NeedEstimate.floor - 1e-9 || r.low < NeedEstimate.floor - 1e-9 { lowBall += 1 }
         }
-        check("a true need of 6h15: never suggests under the 7h floor", lowBall == 0)
+        check("a true need of 6h15: never says under the 7h floor", lowBall == 0)
         do {
-            let sl = sleeper(NetRandom(7), day, 7.5, 56, 7.3, 0.9, 1.5, 0.4, false, perDay: 5)
-            for x in sl.nights { x.assumed = true }
-            check("assumed nights (skipped mornings) are not used", NeedEstimate.build(sl.nights, sl.checks, late23).days == 0)
+            let wb = Night.make(day.addingHours(-1), day.addingHours(7), assumed: false)
+            func text(_ x: Night) -> String {
+                let en = JSONEncoder()
+                en.outputFormatting = [.sortedKeys]
+                guard let d = try? en.encode(x) else { return "" }
+                return String(data: d, encoding: .utf8) ?? ""
+            }
+            let wbPlain: Bool = !text(wb).contains("WokeBy")
+            wb.wokeBy = Night.woken
+            check("sleep.json: what woke you is written only when it was said", wbPlain && text(wb).contains("\"WokeBy\":2"), text(wb))
         }
         // when the morning card offers the figure (NeedEstimate.shouldOffer)
         let noToday = day.dateOnly
         let nd = NeedEstimate.dayNumber(noToday)
-        check("evidence line names the days and the figure", clear.ready && NeedEstimate.evidence(clear).contains(String(clear.days) + " days") && NeedEstimate.evidence(clear).contains("or more") && clear.fresher > 0, NeedEstimate.evidence(clear))
+        let evLine: String = NeedEstimate.evidence(clear)
+        check("evidence line names the nights and the range", clear.ready && evLine.contains(String(clear.nights) + " nights") && evLine.contains("Likely between"), evLine)
         check("offered when 15 min or more from the setting, never turned down", NeedEstimate.shouldOffer(clear, clear.need - 0.25, 0, 0, noToday))
         check("not offered when within 15 min of the setting", !NeedEstimate.shouldOffer(clear, clear.need - 0.1, 0, 0, noToday))
         check("not offered when not ready", !NeedEstimate.shouldOffer(few, 7, 0, 0, noToday))
@@ -1146,7 +1372,10 @@ enum Program {
         check("letters are dropped", ctType("12a45") == "12:45", ctType("12a45"))
         var ctAuto = true
         check("pasting 1245 over a selection shows 12:45", ClockText.shape("1245", "1245", 4, &ctAuto) == "12:45")
-        check("a length set by clicking steps 0 -> 15 -> 30 -> ... -> 90 -> none", TaskTags.nextLen(0) == 15 && TaskTags.nextLen(15) == 30 && TaskTags.nextLen(90) == 0 && TaskTags.nextLen(20) == 30)
+        let ctAt: TimeInterval = SleepLog.tryParseClock("12:45", waking: true) ?? 0
+        check("12:45 as typed still reads as a time", ctAt == T(12, 45))
+        addChecks(day)
+        shiftChecks()
 
         print(fails == 0 ? "ALL PASS" : String(fails) + " FAILED")
     }

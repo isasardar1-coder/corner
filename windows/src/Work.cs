@@ -425,7 +425,7 @@ namespace Corner
         double EnergyPct(DateTime now)
         {
             if (energy == null) return -1;
-            return Math.Max(1, Math.Min(100, Math.Round(Calibration.Map(energy.AllAt(now), now) * 100)));
+            return Math.Max(1, Math.Min(100, Math.Round(Personal.Now(energy, now) * 100)));
         }
 
         /// Seconds worked on a task so far, the open stretch included.
@@ -730,7 +730,7 @@ namespace Corner
             if (orderProposal == null) return;
 
             if (orderProposal.Count == 0)
-                sect.Children.Add(new TextBlock { Text = "Nothing to order yet: add a few tasks first, with an effort level (!high, !med, !low) and a length (45m).", FontSize = Z(12), Foreground = T.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+                sect.Children.Add(new TextBlock { Text = "Nothing to order yet: add a few tasks first, each with its energy and time.", FontSize = Z(12), Foreground = T.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
             double numW = TextW("00", Z(11.5), SemiSmall) + 8;
             for (int i = 0; i < orderProposal.Count; i++)
             {
@@ -827,6 +827,19 @@ namespace Corner
 
         // ------------------------------------------------------------ test hook: modes "w:all+work+plan" and "realw:…"
 
+        /// Test hook: keys pressed one after the other on whatever has the keyboard. Tab moves on as WPF does.
+        void DemoKeys(string names)
+        {
+            Activate(); input.Focus();
+            foreach (var n in names.Split(','))
+            {
+                var on = Keyboard.FocusedElement as FrameworkElement; if (on == null) { Console.WriteLine("no focus"); return; }
+                var k = (Key)Enum.Parse(typeof(Key), n);
+                if (k == Key.Tab) on.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+                else on.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(on), 0, k) { RoutedEvent = Keyboard.KeyDownEvent });
+            }
+        }
+
         void DemoWork(string mode)
         {
             int at = mode.IndexOf("w:", StringComparison.Ordinal);
@@ -835,6 +848,14 @@ namespace Corner
             {
                 if (step == "all") { allOpen = true; FocusLayout(); }
                 if (step == "add") { addOpen = true; FocusLayout(); }
+                if (step == "open") After(full ? 900 : 300, () => OpenAdd(true, false)); // (once Full Mode is up)
+                if (step.StartsWith("type:")) input.Text = step.Substring(5);
+                if (step == "enter") AddTask();
+                if (step.StartsWith("press:")) { card.UpdateLayout(); if (!DemoPress(tasksAdd, step.Substring(6))) DemoPress(card, step.Substring(6)); }
+                if (step.StartsWith("edit:")) { string et = step.Substring(5); After(full ? 900 : 300, () => EditTask(data.Tasks.First(x => x.Title == et).Id)); }
+                if (step.StartsWith("editpress:")) { string ep = step.Substring(10); After(full ? 1500 : 650, () => DemoPress(list, ep)); } // a button under the task being edited
+                if (step == "editdone") After(full ? 1900 : 900, () => { if (commitEdit != null) commitEdit(); });
+                if (step.StartsWith("keys:")) { string ks = step.Substring(5); After(full ? 1900 : 700, () => DemoKeys(ks)); } // "keys:Tab,Right,Tab,D2"
                 if (step == "hist" || step == "hist2") { data.DoneOpen = true; DoneStep(-1); if (step == "hist2") DoneStep(-1); } // the Done card on an earlier day
                 if (step == "sort") { ResortData(); Rebuild(); DrawFocus(); }
                 if (step == "work" || step == "over") { StartTimer(Upcoming()[0]); workStart = workStart.AddSeconds(step == "over" ? -4000 : -754); Rebuild(); RepaintTimers(); DrawFocus(); }
@@ -847,6 +868,15 @@ namespace Corner
                 if (step == "plan") { SetTab(1); MakePlan(); }
                 if (step == "apply") { MakePlan(); if (PriorityMode) ApplyOrder(); else ApplyPlan(); SetTab(0); }
                 if (step == "settings") After(1200, ToggleSettings); // (after Full Mode has opened)
+                if (step == "blocks")
+                {   // a clinic and tonight's night shift, held in memory only (Shifts.cs)
+                    var bd = SleepLog.Today(Now());
+                    var clinic = new FixedBlock { Id = "demo1" }; FixedBlocks.Apply(clinic, "Clinic daily 9:00-13:00", bd);
+                    var night = new FixedBlock { Id = "demo2" }; FixedBlocks.Apply(night, "Night shift today 20:00-08:00", bd);
+                    FixedBlocks.Data = new BlockData { Blocks = new List<FixedBlock> { clinic, night } };
+                    RefreshEnergy(false);
+                }
+                if (step == "pro") Settings.Set("Tone", 1);
                 if (step.StartsWith("skin") && step.Length == 5) { int to = step[4] - '0'; After(2000, () => SetSkin(to)); } // a change of skin, once everything is still
             }
         }

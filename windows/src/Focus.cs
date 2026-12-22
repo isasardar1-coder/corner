@@ -120,8 +120,9 @@ namespace Corner
         }
 
         /// A part that has just been made visible grows in from nothing, so the panel opens out instead of jumping.
-        void SlideIn(FrameworkElement el)
+        void SlideIn(FrameworkElement el, bool measure = false)
         {
+            if (measure && el != null) card.UpdateLayout(); // just made: it has no height yet
             if (el == null || el.Visibility != Visibility.Visible || el.ActualHeight <= 0) return;
             var m = el.Margin; var t = TimeSpan.FromMilliseconds(200);
             var grow = new System.Windows.Media.Animation.DoubleAnimation(0, el.ActualHeight, t) { EasingFunction = Out };
@@ -155,12 +156,12 @@ namespace Corner
 
         bool IsFocus(TaskItem t) { return Upcoming().FirstOrDefault() == t; }
 
-        /// Effort, length and date in words: what used to sit on the row, now shown on hover.
+        /// Energy, length and date in words: what used to sit on the row, now shown on hover.
         static string InfoText(TaskItem t)
         {
             var p = new List<string>();
             string level = TaskTags.Level(t.Energy);
-            if (level != null) p.Add(char.ToUpperInvariant(level[0]) + level.Substring(1) + " effort");
+            if (level != null) p.Add(char.ToUpperInvariant(level[0]) + level.Substring(1) + " energy");
             if (t.Kind == "physical") p.Add("physical");
             p.Add(DurationMin(t) + " min");
             var d = t.DueAt; bool prio = PriorityMode; // by priority nothing is "overdue", and a time an old schedule gave is not shown (Work.cs)
@@ -284,7 +285,7 @@ namespace Corner
 
             var add = RoundChip("M7,2.5 V11.5 M2.5,7 H11.5", tab == 0 && addOpen, "Add a task", () =>
             {
-                if (tab != 0) { addOpen = true; SetTab(0); } else { addOpen = !addOpen; FocusLayout(); }
+                if (tab != 0) { addOpen = true; SetTab(0); } else { addOpen = !addOpen; if (!addOpen && input.Text.Trim().Length == 0) { addPicks.Clear(); UpdateInputPreview(); } FocusLayout(); }
                 if (addOpen) { Activate(); input.Focus(); }
             });
             Grid.SetColumn(add, 1); actionRow.Children.Add(add);
@@ -318,7 +319,7 @@ namespace Corner
             var pill = TimerPill(t, false, rowTimers);
             pill.VerticalAlignment = VerticalAlignment.Center;
             side.Children.Add(pill);
-            if (!full) { main.ToolTip = Tip(t.Title + "\n" + InfoText(t)); ToolTipService.SetInitialShowDelay(main, 350); }
+            if (!full) { main.ToolTip = Tip(t.Title + "\n" + InfoText(t) + "\nClick the title to change any of it"); ToolTipService.SetInitialShowDelay(main, 350); }
             Grid.SetColumn(side, 3);
             return side;
         }

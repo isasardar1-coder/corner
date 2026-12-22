@@ -485,6 +485,7 @@ namespace Corner
         public StackPanel Wrap;
         public Grid Main;
         public Border Hover;
+        public TextBlock Label; // the title
         public TranslateTransform Shift;
     }
 
@@ -806,8 +807,8 @@ namespace Corner
             BuildEnergyTop(dock); // tabs, energy line, morning check-in (Energy.cs)
 
             // add box
-            var addBox = new PillBorder { Height = 40, Background = T.Field, BorderThickness = new Thickness(1.5), BorderBrush = Brushes.Transparent, Cursor = Cursors.IBeam };
-            var ag = new Grid();
+            var addBox = new AddBorder { Background = T.Field, BorderThickness = new Thickness(1.5), BorderBrush = Brushes.Transparent, Cursor = Cursors.IBeam };
+            var ag = addLine = new Grid();
             addCol = new ColumnDefinition { Width = new GridLength(36) }; // set with the + in Restyle (Ui.cs)
             ag.ColumnDefinitions.Add(addCol);
             ag.ColumnDefinitions.Add(new ColumnDefinition());
@@ -819,11 +820,17 @@ namespace Corner
             Grid.SetColumn(inputHint, 1); Grid.SetColumnSpan(inputHint, 2); ag.Children.Add(inputHint);
             input = Box(13.5);
             Grid.SetColumn(input, 1); ag.Children.Add(input);
-            // what the typed line will become ("Nov 30 14:00", "low · 45m"), as a small pale-lime chip
-            inputPreview = new TextBlock { FontSize = Z(11), Foreground = T.Text };
+            // the date the typed line will get ("Nov 30 14:00"), as a small pale-lime chip under the buttons (AddTask.cs)
+            inputPreview = new TextBlock { FontSize = Z(11), Foreground = T.Text, Padding = new Thickness(0, 0, 1, 0) };
             inputChip = new PillBorder { Background = T.Soft, Padding = new Thickness(7, 2, 7, 3), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0), Visibility = Visibility.Collapsed, IsHitTestVisible = false, Child = inputPreview };
-            Grid.SetColumn(inputChip, 2); ag.Children.Add(inputChip);
-            addBox.Child = ag;
+            addGo = new PillBorder { Background = T.Main, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, Opacity = 0.5, ToolTip = "Add it (Enter)", Child = new TextBlock { Text = "Add", FontWeight = SemiSmall, Foreground = T.OnMain } };
+            addGo.MouseLeftButtonDown += (s, e) => { e.Handled = true; Activate(); input.Focus(); AddTask(); };
+            addLast = new TextBlock { Text = "same as last time", Foreground = T.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+            var addEnd = new StackPanel { Orientation = Orientation.Horizontal }; addEnd.Children.Add(addLast); addEnd.Children.Add(addGo);
+            Grid.SetColumn(addEnd, 2); ag.Children.Add(addEnd);
+            var addIn = new StackPanel(); addIn.Children.Add(ag); BuildAddPicks(addIn); // energy and length, as buttons (AddTask.cs)
+            addBox.Child = addIn;
+            addBox.PreviewMouseLeftButtonDown += (s, e) => { if (full && !addPicking) OpenAdd(true); };
             // under the box, what you usually do at this time of day, as chips (Work.cs)
             addPill = addBox;
             habitRow = new WrapPanel { Margin = new Thickness(2, 6, 0, 0), Visibility = Visibility.Collapsed };
@@ -837,14 +844,13 @@ namespace Corner
                 inputHint.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
                 UpdateInputPreview();
-                
             };
             input.GotKeyboardFocus += (s, e) => addBox.BorderBrush = T.Strong; // the box being typed in is outlined
             input.LostKeyboardFocus += (s, e) => addBox.BorderBrush = Brushes.Transparent;
             input.KeyDown += (s, e) =>
             {
                 if (e.Key == Key.Enter) { AddTask(); e.Handled = true; }
-                else if (e.Key == Key.Escape) { if (input.Text.Length > 0) input.Clear(); else if (addOpen && !full) { addOpen = false; FocusLayout(); } else HidePanel(); e.Handled = true; }
+                else if (e.Key == Key.Escape) { if (!EscAdd()) HidePanel(); e.Handled = true; } // (AddTask.cs)
             };
 
             // list
@@ -860,7 +866,7 @@ namespace Corner
             scroller.SizeChanged += (s, e) => ClipList(); // (Ui.cs)
             dock.Children.Add(BuildMain());
 
-            card.MouseLeftButtonDown += (s, e) => { Activate(); input.Focus(); };
+            card.MouseLeftButtonDown += (s, e) => { if (full && addPicking && input.Text.Trim().Length == 0 && !tasksAdd.IsMouseOver) { addPicks.Clear(); UpdateInputPreview(); OpenAdd(false); } Activate(); input.Focus(); };
             // the corner panel opens on the next task alone; the pointer on it brings in the header and the rest (Focus.cs)
             card.MouseEnter += (s, e) => { if (!demoRun) Reveal(); };
             card.MouseMove += (s, e) => { if (bare && !demoRun) Reveal(); };
@@ -1017,7 +1023,7 @@ namespace Corner
                 label.Text = ClampLines(t.Title, titleW, label.FontSize, 2);
             }
             if (t.Done) label.TextDecorations = TextDecorations.Strikethrough;
-            Grid.SetColumn(label, 1); main.Children.Add(label);
+            Grid.SetColumn(label, 1); main.Children.Add(label); row.Label = label;
 
             // due chip (or a faint clock on hover when there is no date)
             FrameworkElement clockIcon = null, etag = null, lenLater = null;
@@ -1025,12 +1031,12 @@ namespace Corner
             {
                 var chip = new StackPanel { Orientation = Orientation.Horizontal, Height = rowH, VerticalAlignment = VerticalAlignment.Top, Background = Brushes.Transparent, Cursor = Cursors.Hand };
                 if (t.Routine != null) chip.Children.Add(RoutineMark());
-                // effort bars and the length, each with its own click (UiEnergy.cs); `etag` is the part
+                // energy bars and the length; a click opens the buttons for both (UiEnergy.cs, AddTask.cs); `etag` is the part
                 // that shows on hover only (unset effort bars); a missing length stays in view as "+ duration"
                 // by priority (Work.cs) nothing is "overdue", and a time an old schedule gave a task is not shown
                 bool prioRow = PriorityMode, overdue = t.Overdue && !prioRow;
                 var due = prioRow && t.Planned ? null : t.DueAt;
-                FrameworkElement tagEl = EnergyTag(t, out etag, due != null); chip.Children.Add(tagEl); lenLater = tagEl.Tag as FrameworkElement; // with a date beside it, "+ duration" waits for hover
+                FrameworkElement tagEl = EnergyTag(t, out etag, due != null, () => EditTask(t.Id)); chip.Children.Add(tagEl); lenLater = tagEl.Tag as FrameworkElement; // with a date beside it, "+ duration" waits for hover
                 if (due != null)
                 {
                     Brush b = overdue ? T.Danger : due.Value.Date <= DateTime.Today ? (Brush)T.Text : T.Muted;
@@ -1180,9 +1186,9 @@ namespace Corner
 
         // ------------------------------------------------------------ add / edit
 
-        /// The pale words in the empty Add box. By priority a task's length matters more than its time: the stopwatch
-        /// turns red once the task has taken longer than that (Focus.cs TimerPill), so the example shows a length.
-        static string AddHint { get { return PriorityMode ? "Add a task  ·  try “report 45m”" : "Add a task  ·  try “gym tomorrow 7am”"; } }
+        /// The pale words in the empty Add box. Energy and length have buttons under it (AddTask.cs); by schedule the
+        /// example shows that a day and a time can be typed.
+        static string AddHint { get { return PriorityMode ? "Add a task" : "Add a task  ·  try “gym tomorrow 7am”"; } }
 
         void AddTask()
         {
@@ -1193,12 +1199,13 @@ namespace Corner
             string en; int mins;
             string kind;
             text = TaskTags.Extract(text, out en, out mins, out kind); // "!high", "!med", "!low", "!phys", "45m"
-            t.Energy = en; t.Minutes = mins; t.Kind = kind == "physical" ? kind : null;
+            // the buttons under the title: pressed, typed as a tag, or filled in from the last time (AddTask.cs)
+            t.Energy = addPicks.Energy; t.Minutes = addPicks.Minutes; t.Kind = kind == "physical" || (kind == null && addPicks.Last != null && addPicks.Last.Kind == "physical") ? "physical" : null;
             if (When.Parse(text, out title, out due, out ht)) t.SetDue(due, ht);
             t.Title = title;
             data.Tasks.Insert(0, t);
             Save();
-            input.Clear();
+            addPicks.Clear(); input.Clear();
             Rebuild();
             if (rows.Count > 0)
             {
@@ -1210,6 +1217,14 @@ namespace Corner
             }
         }
 
+        /// From the energy bars or the length on a row: opens that task as a click on its title does. An edit already open is
+        /// finished first, which draws the list again, so the row is looked up after that.
+        void EditTask(string id)
+        {
+            if (commitEdit != null) commitEdit();
+            Dispatcher.BeginInvoke(new Action(() => { var row = rows.FirstOrDefault(r => r.Task.Id == id); if (row != null && !row.Task.Done && commitEdit == null) BeginEdit(row, row.Label); }));
+        }
+
         void BeginEdit(Row row, TextBlock label)
         {
             var t = row.Task;
@@ -1218,6 +1233,13 @@ namespace Corner
             tb.Margin = Slim ? new Thickness(-2, 5, 4, 6) : new Thickness(-2, 8, 6, 9); tb.VerticalAlignment = VerticalAlignment.Center; // -2: the box's own inner margin
             label.Visibility = Visibility.Hidden;
             Grid.SetColumn(tb, 1); row.Main.Children.Add(tb);
+            // its energy and length underneath, as when adding (AddTask.cs)
+            var picks = new Picks(); picks.Build(); picks.Set(TaskTags.Level(t.Energy), t.Minutes);
+            picks.Margin = new Thickness(Slim ? RowOver : RowOver + 18 + 10, 0, RowOver, Sp(12, 9)); // under the title; in the corner panel the whole width
+            picks.Untype = energyTag => { int at = tb.CaretIndex; tb.Text = TaskTags.Drop(tb.Text, energyTag); tb.CaretIndex = Math.Min(at, tb.Text.Length); };
+            tb.TextChanged += (s, e) => { string te; int tm; TaskTags.Extract(tb.Text, out te, out tm); picks.TypedEnergy = te; picks.TypedMinutes = tm; picks.Paint(); };
+            row.Wrap.Children.Insert(1, picks); row.Main.ToolTip = null;
+            SlideIn(picks, true);
             bool closed = false;
             Action<bool> finish = keep =>
             {
@@ -1230,8 +1252,7 @@ namespace Corner
                     string kind;
                     text = TaskTags.Extract(text, out en, out mins, out kind);
                     if (kind != null) t.Kind = kind == "physical" ? kind : null;
-                    if (en != null) t.Energy = en;
-                    if (mins > 0) t.Minutes = mins;
+                    t.Energy = picks.Energy; t.Minutes = picks.Minutes; // (a tag typed in the title is in there too)
                 }
                 if (keep && text.Length > 0)
                 {
@@ -1248,7 +1269,10 @@ namespace Corner
                 if (e.Key == Key.Enter) { finish(true); e.Handled = true; }
                 else if (e.Key == Key.Escape) { finish(false); e.Handled = true; }
             };
-            tb.LostKeyboardFocus += (s, e) => finish(true);
+            picks.Enter = () => finish(true); picks.Leave = () => finish(false);
+            // the box and the buttons are one thing: moving between them does not end the edit, leaving both does
+            KeyboardFocusChangedEventHandler left = (s, e) => { var to = e.NewFocus as DependencyObject; if (to == null || (to != tb && !picks.IsAncestorOf(to))) finish(true); };
+            tb.LostKeyboardFocus += left; picks.LostKeyboardFocus += left;
             Activate(); tb.Focus(); tb.CaretIndex = tb.Text.Length;
         }
 

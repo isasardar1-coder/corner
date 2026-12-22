@@ -123,9 +123,9 @@ namespace Corner
             double rk = Sp(0.75, 0.58); ringBox.LayoutTransform = new ScaleTransform(rk, rk);
 
             inputHint.FontSize = Z(13); input.FontSize = Z(13.5); inputPreview.FontSize = Z(11);
-            addPill.Height = Sp(40, 32); tasksAdd.Margin = FullArranged ? new Thickness(0) : new Thickness(TaskL, 0, TaskR, GapY); // Full Mode: under the list (FullLayout.cs)
+            tasksAdd.Margin = FullArranged ? new Thickness(0) : new Thickness(TaskL, 0, TaskR, GapY); // Full Mode: under the list (FullLayout.cs)
             addPlus.Margin = new Thickness(PadX - 2, 0, 0, 0); addCol.Width = new GridLength(PadX - 2 + 14 + Sp(9, 7));
-            inputChip.Margin = new Thickness(8, 0, Sp(7, 5), 0);
+            StyleAdd(); // the add box with its energy and length buttons (AddTask.cs)
             actionRow.Height = 30;
 
             // the trays: the morning check-in, the 1-10 prompt, the next task
@@ -467,9 +467,6 @@ namespace Corner
             SetLine(card, SettingLine("Start with Windows", null, Switch(auto, () => { Autostart.Set(!auto); DrawSettings(); })));
             bool clicks = Settings.Get("Click", 1) > 0.5; // the tick when a task is ticked off or a switch is turned (Sound.cs)
             SetLine(card, SettingLine("Click sounds", null, Switch(clicks, () => { Settings.Set("Click", clicks ? 0 : 1); DrawSettings(); })));
-            SetLine(card, SettingLine("Full Mode sides", Swapped ? "Energy on the left, tasks on the right" : "Tasks on the left, energy on the right",
-                Segmented(new[] { "Tasks left", "Energy left" }, Swapped ? 1 : 0, i => { Settings.Set("SwapSides", i); Swapped = i == 1; Restyle(); DrawSettings(); })));
-            if (full) SetLine(card, SettingLine("Full Mode sections", "Drag one by the dots at its right edge", Btn("Reset", 1, () => { ResetSections(); DrawSettings(); }, 1)));
             SetLine(card, SettingLine("Panel position", "Drag the header to move it", Btn("Reset", 1, () => { ResetPosition(); DrawSettings(); }, 1)));
             DrawUpdates(card); // (Update.cs)
 
@@ -487,8 +484,13 @@ namespace Corner
             if (feels > 0)
                 SetLine(card, SettingLine("Energy %", "Matched to " + feels + (feels == 1 ? " correction" : " corrections") + " you typed in",
                     Btn("Reset", 1, () => { Calibration.Clear(); DrawSettings(); if (tab == 1 || full) DrawEnergy(); }, 1)));
+            bool pro = ProfessionalTone;
+            SetLine(card, SettingLine("Reminder tone", pro ? "Plain, work-friendly notes before each peak and dip" : "Cheeky notes before each peak and dip",
+                Segmented(new[] { "Playful", "Professional" }, pro ? 1 : 0, i => { Settings.Set("Tone", i); DrawSettings(); })));
             card.Children.Add(Rule(new Thickness(0)));
             sect = card; DrawPrayer(); sect = energyView; // "I usually wake for Fajr" (UiEnergy.cs)
+
+            DrawBlocksSettings(); // shifts and fixed blocks: Plan keeps them free, shifts move the curve (Shifts.cs)
 
             DrawRecord(); // the last seven days: done, high effort, routines (Stats.cs)
 
