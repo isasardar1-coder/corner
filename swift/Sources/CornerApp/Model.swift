@@ -42,11 +42,16 @@ final class AppModel: ObservableObject {
 
     var isBare: Bool { return bare && !full && !promptOnly && !settingsOpen }
     var m: M { return M(slim: !full) }
-    /// Full Mode with "Energy left" (Settings): the two columns change places.
+    /// Full Mode with the energy column on the left ("SwapSides", chosen in an earlier version).
     var swapped: Bool { return Settings.get("SwapSides", 0) > 0.5 }
 
     // ---- add box
-    var input = "" { didSet { changed() } }
+    var input = "" { didSet { if input != oldValue { readInput() }; changed() } }
+    let addPicks = Picks()  // the energy and time buttons under the title (AddView.swift)
+    var addPicking = false  // Full Mode: the box is open (the corner panel shows the box only while adding, so there it always is)
+    var inputWhen = ""      // the date in what is typed
+    let editPicks = Picks() // the same buttons under a task being edited
+    var editText = "" { didSet { if editText != oldValue { readEdit() }; changed() } }
     var focusInput = 0      // bumped to ask the add box to take the keyboard
 
     // ---- energy
@@ -66,6 +71,8 @@ final class AppModel: ObservableObject {
     // ---- morning check-in
     var checkInOpen = false
     var checkInEdit = false
+    var checkWokeBy = 0     // what ended the sleep, if it was said (Night.wokeBy)
+    var needOpen = false    // the sleep need panel, opened by clicking the Need figure
     var checkRows: [[TimeEntryModel]] = []
 
     // ---- 1-10 check-in
@@ -306,8 +313,8 @@ final class AppModel: ObservableObject {
         EnergyDay.use12 = Settings.get("Clock12", EnergyDay.use12 ? 1 : 0) > 0.5
         let now = AppModel.now()
         if opening { feelEntries = nil; feelEditing = false }
-        energy = EnergyModel.build(SleepLog.data.nights, need: Settings.get("SleepNeed", EnergyModel.defaultNeed), day: SleepLog.today(now), correction: Tuning.active(now))
-        needHint = NeedEstimate.build(SleepLog.data.nights, Feedback.read(), now)
+        energy = EnergyModel.build(SleepLog.data.nights, need: Settings.get("SleepNeed", EnergyModel.defaultNeed), day: SleepLog.today(now), tuned: Tuning.active(now))
+        needHint = NeedEstimate.current(SleepLog.data.nights, Feedback.read(), now)
         if opening {
             chartOffset = -1
             ensureRoutines(SleepLog.today(now))
@@ -358,6 +365,8 @@ final class AppModel: ObservableObject {
     func openCheckIn(edit: Bool) {
         let day = SleepLog.today(AppModel.now())
         checkInEdit = edit
+        checkWokeBy = 0
+        if edit, let n = SleepLog.forDay(day), !n.assumed { checkWokeBy = n.wokeBy }
         checkRows = []
         if edit, let tonight = SleepLog.forDay(day) {
             for p in tonight.sleep { addCheckRow(p.from, p.to) }
@@ -373,13 +382,17 @@ final class AppModel: ObservableObject {
     }
 
     func addCheckRow(_ from: Date?, _ to: Date?) {
-        let a = TimeEntryModel("asleep", waking: !checkRows.isEmpty) // a later period starts in the small hours
-        let w = TimeEntryModel("woke", waking: true)
+        // after a night shift you sleep in the day: "9" falls asleep in the morning and "3" wakes in the afternoon
+        let afterNight: Bool = AppModel.afterNight
+        let a = TimeEntryModel("asleep", waking: !checkRows.isEmpty || afterNight) // a later period starts in the small hours
+        let w = TimeEntryModel("woke", waking: true, daytime: afterNight)
         if let f = from { a.fill(f) }
         if let t = to { w.fill(t) }
         checkRows.append([a, w])
         changed()
     }
+
+    static var afterNight: Bool { return FixedBlocks.nightBefore(now()) != nil }
 
     func removeCheckRow(_ i: Int) {
         if i > 0 && i < checkRows.count { checkRows.remove(at: i); changed() }
@@ -402,6 +415,7 @@ final class AppModel: ObservableObject {
             for pair in checkRows { pair[0].bad = true; pair[1].bad = true }
             return
         }
+        n.wokeBy = checkWokeBy
         SleepLog.record(n)
         checkInOpen = false
         refreshEnergy(opening: false)
@@ -518,10 +532,10 @@ final class AppModel: ObservableObject {
 
     static func durationMin(_ t: TaskItem) -> Int { return t.minutes > 0 ? t.minutes : Planner.defaultMinutes }
 
-    /// Effort, length and date in words.
+    /// Energy, length and date in words.
     static func infoText(_ t: TaskItem) -> String {
         var p: [String] = []
-        if let level = TaskTags.level(t.energy) { p.append(level.prefix(1).uppercased() + level.dropFirst() + " effort") }
+        if let level = TaskTags.level(t.energy) { p.append(level.prefix(1).uppercased() + level.dropFirst() + " energy") }
         if t.kind == "physical" { p.append("physical") }
         p.append(String(durationMin(t)) + " min")
         let prio = AppModel.priorityMode // by priority nothing is "overdue", and a time an old schedule gave is not shown
@@ -533,15 +547,58 @@ final class AppModel: ObservableObject {
         return p.joined(separator: " · ")
     }
 
-    /// What the typed line will become ("Nov 30 14:00", "low · 45m").
-    var inputPreview: String {
+    /// What the title says so far: a tag or a date typed in it, and whether this task was done before.
+    func readInput() {
         let x = TaskTags.extract(input)
+        addPicks.typedEnergy = x.energy
+        addPicks.typedMinutes = x.minutes
+        var title: String = x.text.trimmed
         var parts: [String] = []
-        if let en = x.energy, let s = TaskTags.short(en) { parts.append(s) }
-        if x.kind == "physical" { parts.append("phys") }
-        if x.minutes > 0 { parts.append(TaskTags.len(x.minutes)) }
-        if let w = When.parse(x.text) { parts.append(When.label(w.due, hasTime: w.hasTime)) }
-        return parts.joined(separator: " · ")
+        if let w = When.parse(x.text) { parts.append(When.label(w.due, hasTime: w.hasTime)); title = w.title.trimmed }
+        if x.kind == "physical" { parts.append("physical") }
+        inputWhen = parts.joined(separator: " · ")
+        addPicks.last = title.count < 2 ? nil : LastTime.find(title, data.tasks, Habits.log, routines)
+        if addPicks.untype == nil {
+            addPicks.untype = { [weak self] energyTag in
+                guard let me = self else { return }
+                me.input = TaskTags.drop(me.input, energyTag: energyTag)
+            }
+        }
+        if !input.isEmpty && full { addPicking = true }
+    }
+
+    /// Nothing typed and nothing chosen.
+    var addEmpty: Bool { return input.trimmed.isEmpty && addPicks.energy == nil && addPicks.minutes == 0 }
+    /// The buttons are under the title. (Something left in the box from the corner panel opens it in Full Mode too.)
+    var addShowsPicks: Bool { return !full || addPicking || !addEmpty }
+
+    func openAdd() {
+        if !full || addPicking { return }
+        withAnimation(.easeOut(duration: 0.2)) { addPicking = true; changed() }
+        shell?.contentChanged()
+    }
+
+    func closeAdd() {
+        addPicks.clear()
+        withAnimation(.easeOut(duration: 0.16)) { addPicking = false; changed() }
+        shell?.contentChanged()
+    }
+
+    /// Esc: first what is in the box goes, then the box itself. False when there was nothing to do.
+    func escapeAdd() -> Bool {
+        if !input.isEmpty || !addEmpty {
+            addPicks.clear()
+            input = ""
+            return true
+        }
+        if full && addPicking { closeAdd(); return true }
+        if !full && addOpen {
+            addOpen = false
+            changed()
+            shell?.contentChanged()
+            return true
+        }
+        return false
     }
 
     func addTask() {
@@ -549,14 +606,17 @@ final class AppModel: ObservableObject {
         if text.isEmpty { return }
         let t = TaskItem(id: AppModel.newId())
         let x = TaskTags.extract(text)
-        t.energy = x.energy
-        t.minutes = x.minutes
-        t.kind = x.kind == "physical" ? x.kind : nil
+        // the buttons under the title: pressed, typed as a tag, or filled in from the last time
+        t.energy = addPicks.energy
+        t.minutes = addPicks.minutes
+        let asBefore: Bool = x.kind == nil && addPicks.last?.kind == "physical"
+        t.kind = x.kind == "physical" || asBefore ? "physical" : nil
         var title = x.text.trimmed
         if let w = When.parse(x.text) { t.setDue(w.due, hasTime: w.hasTime); title = w.title }
         t.title = title
         data.tasks.insert(t, at: 0)
         save()
+        addPicks.clear()
         input = ""
         changed()
         shell?.contentChanged()
@@ -620,18 +680,27 @@ final class AppModel: ObservableObject {
         shell?.contentChanged()
     }
 
-    /// Energy on a row: one click cycles unset -> low -> med -> high -> unset.
-    func stepLength(_ t: TaskItem) {
-        t.minutes = TaskTags.nextLen(t.minutes)
-        save()
-        changed()
+    /// From a task's title, its energy bars or its length: opens it to change any of them. An edit already open is finished first.
+    func beginEdit(_ t: TaskItem) {
+        if t.done || editId == t.id { return }
+        if let id = editId, let other = data.tasks.first(where: { $0.id == id }) { finishEdit(other, keep: true) }
+        editPicks.set(TaskTags.level(t.energy), t.minutes)
+        editPicks.untype = { [weak self] energyTag in
+            guard let me = self else { return }
+            me.editText = TaskTags.drop(me.editText, energyTag: energyTag)
+        }
+        editText = t.title
+        readEdit()
+        withAnimation(.easeOut(duration: 0.2)) { editId = t.id; changed() }
+        shell?.window.makeKey()
+        shell?.contentChanged()
     }
 
-    func cycleEnergy(_ t: TaskItem) {
-        let level = TaskTags.level(t.energy)
-        t.energy = level == nil ? "low" : level == "low" ? "medium" : level == "medium" ? "high" : nil
-        save()
-        changed()
+    /// A tag typed in the title of the task being edited presses the button for it.
+    func readEdit() {
+        let x = TaskTags.extract(editText)
+        editPicks.typedEnergy = x.energy
+        editPicks.typedMinutes = x.minutes
     }
 
     func setDate(_ t: TaskItem, _ d: Date) {
@@ -665,22 +734,23 @@ final class AppModel: ObservableObject {
     }
 
     /// The title edited in place; tags and a date at its end are read as when adding.
-    func finishEdit(_ t: TaskItem, _ textIn: String, keep: Bool) {
+    func finishEdit(_ t: TaskItem, keep: Bool) {
+        if editId != t.id { return }
         editId = nil
-        var text = textIn.trimmed
-        if keep && !text.isEmpty {
-            let x = TaskTags.extract(text)
+        if keep {
+            let x = TaskTags.extract(editText)
             if let k = x.kind { t.kind = k == "physical" ? k : nil }
-            if x.energy != nil { t.energy = x.energy }
-            if x.minutes > 0 { t.minutes = x.minutes }
-            text = x.text.trimmed
+            t.energy = editPicks.energy // (a tag typed in the title is in there too)
+            t.minutes = editPicks.minutes
+            let text: String = x.text.trimmed
             if !text.isEmpty {
                 var title = text
                 if let w = When.parse(text) { t.setDue(w.due, hasTime: w.hasTime); title = w.title }
                 t.title = title
-                save()
             }
+            save()
         }
+        editPicks.clear()
         changed()
         shell?.contentChanged()
     }
@@ -1232,6 +1302,9 @@ final class AppModel: ObservableObject {
 
     // ------------------------------------------------------------ energy notices
 
+    /// "Reminder tone" in Settings: 0 = Playful (the default), 1 = Professional (plain lines for work settings).
+    static var professionalTone: Bool { return Settings.get("Tone", 0) > 0.5 }
+
     static let riseLeadMin: Double = 10
     static let dipLeadMin: Double = 20
 
@@ -1247,7 +1320,7 @@ final class AppModel: ObservableObject {
         let key = Double(day.year * 10000 + day.month * 100 + day.day)
         SleepLog.load()
         if SleepLog.needsCheckIn(now) { return }
-        guard let e = EnergyModel.build(SleepLog.data.nights, need: Settings.get("SleepNeed", EnergyModel.defaultNeed), day: day, correction: Tuning.active(now)) else { return }
+        guard let e = EnergyModel.build(SleepLog.data.nights, need: Settings.get("SleepNeed", EnergyModel.defaultNeed), day: day, tuned: Tuning.active(now)) else { return }
         if let d = e.dip, now >= d.from.addingMinutes(-AppModel.dipLeadMin), now < d.from, Settings.get("DipNudge", 0) != key {
             Settings.set("DipNudge", key)
             shell?.showToast(Lines.dip(), note: AppModel.startNote(dip: true, d.from))
@@ -1305,8 +1378,30 @@ struct PlanUndo {
 
 /// The lines on the energy notices: one at random, before the dip and before each peak.
 enum Lines {
-    static func dip() -> String { return dipLines.randomElement() ?? "" }
-    static func rise() -> String { return riseLines.randomElement() ?? "" }
+    static func dip() -> String { return (AppModel.professionalTone ? dipLinesPro : dipLines).randomElement() ?? "" }
+    static func rise() -> String { return (AppModel.professionalTone ? riseLinesPro : riseLines).randomElement() ?? "" }
+
+    static let dipLinesPro = [
+        "Your energy dip is coming up. A good moment for a short break.",
+        "An energy dip is due soon. Consider wrapping up demanding work and stepping away for a few minutes.",
+        "Lower energy ahead. Routine tasks will suit the next stretch better than complex decisions.",
+        "Your dip starts shortly. A brief walk, some water or daylight can help.",
+        "Energy is about to drop. Save your work and take a short pause before you continue.",
+        "A low-energy stretch is coming. Plan lighter work for it where you can.",
+        "Your afternoon dip is close. This is a sensible time to take a break.",
+        "Focus usually falls during the next stretch. Leave important decisions for after it.",
+    ]
+
+    static let riseLinesPro = [
+        "Your peak is starting soon. A good time for your most demanding task.",
+        "Higher energy ahead. Consider starting the work that needs the most focus.",
+        "Your focus is about to rise. Put your hardest task first.",
+        "A peak is coming up. Use it for complex work rather than routine admin.",
+        "Your energy is about to peak. Tackle the task you have been putting off.",
+        "Peak focus starts shortly. Keep interruptions low if you can.",
+        "Your best working window is starting. Save email and routine tasks for later.",
+        "A high-energy stretch is coming. It suits planning, writing and decisions.",
+    ]
 
     static let dipLines = [
         "Your biological battery is about to hit that sad little red bar—step away before you start making decisions you’ll have to apologize for.",

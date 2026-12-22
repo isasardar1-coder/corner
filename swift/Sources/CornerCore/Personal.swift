@@ -208,10 +208,9 @@ public enum Personal {
     }
 
     /// The number on the energy card, 0-1. Until there are enough check-ins (or with tuning off) it is the curve's level,
-    /// matched to the percentages you typed.
-    public static func now(_ e: EnergyDay, _ now: Date) -> Double {
-        let typed: [Calibration.Entry] = Calibration.read()
-        guard Tuning.on, let fit = Tuning.current(now) else { return Calibration.map(e.allAt(now), typed, now) }
+    /// matched to the percentages you typed (`typed`). It uses the fit the curve was last worked out with.
+    public static func now(_ e: EnergyDay, _ now: Date, _ typed: [Calibration.Entry]) -> Double {
+        guard Tuning.on, let fit = Tuning.fit else { return Calibration.map(e.allAt(now), typed, now) }
         return percent(fit, e.allAt(now), e.wake, now, typed)
     }
 

@@ -460,6 +460,7 @@ struct ActionRow: View {
             }
             RoundChip(d: Icons.plus, on: tasks && model.addOpen, tip: "Add a task") {
                 if !tasks { model.addOpen = true; model.setTab(0) } else { model.addOpen.toggle() }
+                if !model.addOpen && model.input.trimmed.isEmpty { model.addPicks.clear() }
                 if model.addOpen { model.focusInput += 1 }
                 model.changed()
                 model.shell?.contentChanged()
@@ -491,44 +492,9 @@ struct AddBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AddPill()
+            AddPill(p: model.addPicks)
             HabitRow()
         }
-    }
-}
-
-/// The box you type a task into.
-struct AddPill: View {
-    @EnvironmentObject var model: AppModel
-    @Environment(\.m) var m
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        let preview = model.inputPreview
-        HStack(spacing: 0) {
-            Glyph(d: Icons.plus, color: T.muted, th: 1.5, w: 14, h: 14)
-                .padding(.leading, m.padX - 2)
-                .padding(.trailing, m.sp(9, 7))
-            HintField(hint: AppModel.priorityMode ? "Add a task  ·  try “report 45m”" : "Add a task  ·  try “gym tomorrow 7am”", text: Binding(get: { model.input }, set: { model.input = $0 }),
-                      size: 13.5, focus: $focused,
-                      onSubmit: { model.addTask(); focused = true },
-                      onEscape: {
-                          if !model.input.isEmpty { model.input = "" }
-                          else if model.addOpen && !model.full { model.addOpen = false; model.changed(); model.shell?.contentChanged() }
-                          else { model.hidePanel() }
-                      })
-            if !preview.isEmpty {
-                Text(preview).font(m.font(11)).foregroundColor(T.text).lineLimit(1).fixedSize()
-                    .padding(.horizontal, 7).padding(.top, 2).padding(.bottom, 3)
-                    .plate(.soft)
-                    .padding(.leading, 8).padding(.trailing, m.sp(7, 5))
-            }
-        }
-        .frame(height: m.sp(40, 32))
-        .overlay(Capsule().strokeBorder(focused ? T.strong : Color.clear, lineWidth: 1.5))
-        .plate(.field, rim: 20)
-        .onAppear { if model.addOpen && !model.full && !model.demoRun { focused = true } }
-        .onChange(of: model.focusInput) { _ in focused = true }
     }
 }
 

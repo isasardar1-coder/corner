@@ -354,6 +354,7 @@ struct Chart: View {
             let r = CGRect(x: X(nap.from), y: 0, width: max(3, X(nap.to) - X(nap.from)), height: H)
             ctx.fill(Path(roundedRect: r, cornerRadius: 2), with: .color(T.strong.opacity(0.35)))
         }
+        drawBlocks(ctx, X: X, H: H, off: off) // shifts and fixed times (ShiftsView.swift)
         var curve = Path()
         curve.addLines(pts)
         ctx.stroke(curve, with: .color(T.text), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
@@ -396,6 +397,7 @@ struct Chart: View {
             let v = e.allAt(t)
             var zone = t >= e.bed ? "sleep" : ""
             for z in [e.peak1, e.dip, e.peak2] { if let z = z, t >= z.from && t < z.to { zone = z.peak ? "peak" : "dip" } }
+            if let b = FixedBlocks.between(t, t.addingMinutes(1)).first { zone += (zone.isEmpty ? "" : "  ·  ") + b.title }
             let y = max(4, min(H - 4, Y(v)))
             var l = Path()
             l.move(to: CGPoint(x: x, y: 12))
@@ -503,7 +505,11 @@ struct StatsRow: View {
             }
             if open[2] {
                 Stat(icon: Icons.bed, caption: "Need", value: AppModel.durShort(e.need),
-                     sub: nil, outlined: false, tip: model.needHint?.note, steps: true, action: nil)
+                     sub: nil, outlined: model.needOpen, tip: "What your nights say you need", steps: true) {
+                    model.needOpen.toggle()
+                    model.changed()
+                    model.shell?.contentChanged()
+                }
             } else {
                 StatGap()
             }
@@ -593,6 +599,69 @@ struct NeedHintCard: View {
                 }
             }
         }
+    }
+}
+
+/// What your nights say you need (Need.swift): the figure, the range it lies in, and where your setting stands in it.
+struct NeedPanel: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.m) var m
+    let e: EnergyDay
+
+    var body: some View {
+        let d = AppModel.durShort
+        let cur: Double = e.need
+        CardBox(surface: .field) {
+            Caps(text: "Your sleep need").padding(.bottom, 8)
+            if let h = model.needHint {
+                if h.need > 0 {
+                    Text("About " + d(h.need) + " a night, likely between " + d(h.low) + " and " + d(h.high) + ".")
+                        .font(m.font(12.5, true)).foregroundColor(T.text).fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
+                    NeedLine(h: h, cur: cur)
+                    Text("The dot is the estimate, the upright line is your setting (" + d(cur) + ").")
+                        .font(m.font(10.5)).foregroundColor(T.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 5).padding(.bottom, 8)
+                }
+                Text(h.status).font(m.font(11.5)).foregroundColor(T.muted).fixedSize(horizontal: false, vertical: true)
+                if h.ready && abs(h.need - cur) > 0.01 {
+                    Btn(text: "Use " + d(h.need), kind: 0, on: 1) {
+                        Settings.set("SleepNeed", h.need); Settings.set("NeedDeclined", 0); Settings.set("NeedDeclinedOn", 0)
+                        model.refreshEnergy(opening: false)
+                    }
+                    .padding(.top, 9)
+                }
+            }
+        }
+    }
+}
+
+/// A line from 6 to 10 hours: the likely range is the thick part, the dot is the estimate, the tick is your setting.
+struct NeedLine: View {
+    @Environment(\.m) var m
+    let h: NeedEstimate.Result
+    let cur: Double
+
+    var body: some View {
+        GeometryReader { g in
+            let w: CGFloat = g.size.width
+            ZStack(alignment: .topLeading) {
+                Capsule().fill(T.ctl).frame(width: w, height: 4).offset(y: 5)
+                Capsule().fill(T.strong).opacity(0.45).frame(width: max(4, x(h.high, w) - x(h.low, w)), height: 8).offset(x: x(h.low, w), y: 3)
+                Rectangle().fill(T.text).frame(width: 2, height: 14).offset(x: x(cur, w) - 1)
+                Circle().fill(T.strong).frame(width: 10, height: 10).offset(x: x(h.need, w) - 5, y: 2)
+                ForEach(6..<11, id: \.self) { v in hour(v, w) }
+            }
+        }
+        .frame(height: 28)
+    }
+
+    func x(_ v: Double, _ w: CGFloat) -> CGFloat { return CGFloat((max(6, min(10, v)) - 6) / 4) * w }
+
+    func hour(_ v: Int, _ w: CGFloat) -> some View {
+        let side: Alignment = v == 6 ? .leading : (v == 10 ? .trailing : .center)
+        let left: CGFloat = v == 6 ? 0 : (v == 10 ? w - 24 : x(Double(v), w) - 12)
+        return Text(String(v) + "h").font(m.font(9)).foregroundColor(T.faint).lineLimit(1)
+            .frame(width: 24, alignment: side)
+            .offset(x: left, y: 15)
     }
 }
 
@@ -839,7 +908,9 @@ struct SchedulePlan: View {
         let now = AppModel.now()
         let planEnd: Date = Planner.until(e, now)
         let from: String = now < e.wake ? EnergyDay.clock(e.wake) : "now"
-        let window: String = now >= planEnd ? "Too close to bedtime to plan" : "Plans from " + from + " to " + EnergyDay.clock(planEnd)
+        // shifts and fixed times in that stretch: kept free, and shown among the proposed tasks (ShiftsView.swift)
+        let fixed: [BlockSpan] = now >= planEnd ? [] : FixedBlocks.between(max(now, e.wake), planEnd)
+        let window: String = SchedulePlan.window(now >= planEnd, from, planEnd, fixed)
         let p: [PlanItem]? = model.proposal
         let placedAny: Bool = p?.contains { $0.placed } ?? false
         return VStack(alignment: .leading, spacing: 0) {
@@ -859,8 +930,16 @@ struct SchedulePlan: View {
                 }
             }
             .padding(.bottom, p == nil ? 0 : 6)
-            if let items = p { PlanRows(p: items, planEnd: planEnd) }
+            if let items = p { PlanRows(p: items, planEnd: planEnd, fixed: items.isEmpty ? [] : fixed) }
         }
+    }
+
+    static func window(_ late: Bool, _ from: String, _ to: Date, _ fixed: [BlockSpan]) -> String {
+        if late { return "Too close to bedtime to plan" }
+        var s: String = "Plans from " + from + " to " + EnergyDay.clock(to)
+        if fixed.count == 1 { s += " · around " + fixed[0].title }
+        if fixed.count > 1 { s += " · around " + String(fixed.count) + " fixed times" }
+        return s
     }
 }
 
@@ -869,6 +948,24 @@ struct PlanRows: View {
     @Environment(\.m) var m
     let p: [PlanItem]
     let planEnd: Date
+    let fixed: [BlockSpan]
+
+    /// The proposed tasks in order, with the shifts and fixed times among them.
+    enum Line {
+        case task(PlanItem)
+        case block(BlockSpan)
+    }
+
+    func lines(_ items: [PlanItem]) -> [Line] {
+        var left: [BlockSpan] = fixed
+        var out: [Line] = []
+        for it in items {
+            while let b = left.first, !it.placed || b.from <= it.start { out.append(.block(b)); left.removeFirst() }
+            out.append(.task(it))
+        }
+        for b in left { out.append(.block(b)) }
+        return out
+    }
 
     var body: some View {
         let why: String? = note()
@@ -881,8 +978,11 @@ struct PlanRows: View {
             if let w = why {
                 Text(w).font(m.font(12)).foregroundColor(T.muted).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
             }
-            ForEach(Array(items.enumerated()), id: \.offset) { pair in
-                PlanRowView(it: pair.element, timeW: timeW)
+            ForEach(Array(lines(items).enumerated()), id: \.offset) { pair in
+                switch pair.element {
+                case .task(let it): PlanRowView(it: it, timeW: timeW)
+                case .block(let b): FixedRowView(b: b, timeW: timeW)
+                }
             }
         }
     }
@@ -892,7 +992,7 @@ struct PlanRows: View {
             let anyOpen: Bool = model.data.tasks.contains { !$0.done }
             return anyOpen
                 ? "Nothing to plan: your open tasks either have a time you set or belong to a later day. Clear a task's time to let Plan place it."
-                : "Nothing to plan yet: add a few tasks first, with an effort level (!high, !med, !low) and a length (45m)."
+                : "Nothing to plan yet: add a few tasks first, each with its energy and time."
         }
         let placedAny: Bool = p.contains { $0.placed }
         if !placedAny { return "None of these fit before " + EnergyDay.clock(planEnd) + ". Shorten them, or plan again tomorrow." }
@@ -1019,7 +1119,7 @@ struct OrderRows: View {
         let numW: CGFloat = Fonts.width("00", m.z(11.5), true) + 8
         return VStack(alignment: .leading, spacing: 0) {
             if p.isEmpty {
-                Text("Nothing to order yet: add a few tasks first, with an effort level (!high, !med, !low) and a length (45m).")
+                Text("Nothing to order yet: add a few tasks first, each with its energy and time.")
                     .font(m.font(12)).foregroundColor(T.muted).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
             }
             ForEach(Array(p.enumerated()), id: \.offset) { pair in

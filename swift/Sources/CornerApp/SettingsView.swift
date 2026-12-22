@@ -14,7 +14,8 @@ struct CheckInView: View {
 
     var body: some View {
         let name = Profile.name
-        let title = model.checkInEdit ? "Last night's sleep" : "Good morning" + (name.isEmpty ? "" : ", " + name) + ". How did you sleep?"
+        let hello: String = AppModel.afterNight ? "Welcome back" : "Good morning"
+        let title: String = model.checkInEdit ? "Last night's sleep" : hello + (name.isEmpty ? "" : ", " + name) + ". How did you sleep?"
         return CardBox(surface: .tray) {
             Text(title).font(m.head(14)).foregroundColor(T.text).fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
             HStack(spacing: 0) {
@@ -42,6 +43,7 @@ struct CheckInView: View {
                 }
                 .padding(.leading, -3).padding(.bottom, 2)
             }
+            WokePick()
             Rectangle().fill(T.ctl).frame(height: 1).padding(.top, 4).padding(.bottom, 9)
             HStack {
                 Btn(text: model.checkInEdit ? "Cancel" : "Same as last night", kind: 2) { model.skipCheckIn() }
@@ -50,6 +52,37 @@ struct CheckInView: View {
             }
             .padding(.leading, -3)
         }
+    }
+}
+
+/// What ended the sleep: optional, with neither chosen to begin with. A night you wake from by yourself shows your sleep
+/// need; one cut short by an alarm only shows it is at least that long (Need.swift). Pressing the chosen one again clears it.
+struct WokePick: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.m) var m
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("Woken by").font(m.font(11.5)).foregroundColor(T.muted)
+            HStack(spacing: 0) {
+                seg("Alarm", Night.woken)
+                seg("Myself", Night.bySelf)
+            }
+            .padding(3)
+            .plate(.raised)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 2).padding(.top, 6).padding(.bottom, 4)
+        .help("Optional. Corner uses it to work out how much sleep you need.")
+    }
+
+    func seg(_ name: String, _ by: Int) -> some View {
+        let on: Bool = model.checkWokeBy == by
+        return Text(name).font(m.font(11)).foregroundColor(on ? T.onMain : T.muted).fixedSize()
+            .padding(.horizontal, 11).padding(.top, 3).padding(.bottom, 4)
+            .plate(on ? .main : .clear)
+            .contentShape(Capsule())
+            .onTapGesture { model.checkWokeBy = on ? 0 : by; model.changed() }
     }
 }
 
@@ -70,12 +103,13 @@ struct SettingsPage: View {
             if model.full {
                 HStack(alignment: .top, spacing: 2 * m.sideMid) {
                     VStack(alignment: .leading, spacing: m.gapY) { PlanningSettings(); PanelSettings() }.frame(maxWidth: .infinity)
-                    VStack(alignment: .leading, spacing: m.gapY) { EnergySettings(); RecordCard(); SleepHistory() }.frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: m.gapY) { EnergySettings(); BlocksSettings(); RecordCard(); SleepHistory() }.frame(maxWidth: .infinity)
                 }
             } else {
                 PlanningSettings()
                 PanelSettings()
                 EnergySettings()
+                BlocksSettings()
                 RecordCard()
                 SleepHistory()
             }
@@ -159,7 +193,6 @@ struct PanelSettings: View {
     var body: some View {
         let corners = ["Top right", "Top left", "Bottom right", "Bottom left"]
         let auto = Autostart.enabled
-        let swapped: Bool = model.swapped
         let clicks: Bool = Click.on
         return Group {
             SetCaps(text: "Panel")
@@ -178,16 +211,6 @@ struct PanelSettings: View {
                 }.any(),
                 SettingLine(title: "Click sounds") {
                     Toggle2(on: clicks) { Settings.set("Click", clicks ? 0 : 1); model.changed() }
-                }.any(),
-                SettingLine(title: "Full Mode sides", sub: swapped ? "Energy on the left, tasks on the right" : "Tasks on the left, energy on the right") {
-                    Segmented(names: ["Tasks left", "Energy left"], chosen: swapped ? 1 : 0) { i in
-                        Settings.set("SwapSides", Double(i))
-                        model.changed()
-                        model.shell?.contentChanged()
-                    }
-                }.any(),
-                SettingLine(title: "Full Mode sections", sub: "Drag one by the dots at its right edge") {
-                    Btn(text: "Reset", kind: 1, on: 1) { Sec.reset(); model.changed(); model.shell?.contentChanged() }
                 }.any(),
                 SettingLine(title: "Panel position", sub: "Drag the header to move it") {
                     Btn(text: "Reset", kind: 1, on: 1) { model.shell?.resetPosition(); model.changed() }
@@ -313,6 +336,10 @@ struct EnergySettings: View {
         // the energy % typed over the counter: how many corrections it is matched to, and the way back
         let feels: Int = Calibration.count(AppModel.now())
         if feels > 0 { lines.append(feelLine(feels)) }
+        let pro: Bool = AppModel.professionalTone
+        lines.append(SettingLine(title: "Reminder tone", sub: pro ? "Plain, work-friendly notes before each peak and dip" : "Cheeky notes before each peak and dip") {
+            Segmented(names: ["Playful", "Professional"], chosen: pro ? 1 : 0) { i in Settings.set("Tone", Double(i)); model.changed() }
+        }.any())
         lines.append(VStack(alignment: .leading, spacing: 0) {
             SettingLine(title: "I usually wake for Fajr", sub: prayer ? nil : "Fills in the split when you enter last night's sleep") {
                 Toggle2(on: prayer) { Settings.set("PrayerOn", prayer ? 0 : 1); model.changed() }

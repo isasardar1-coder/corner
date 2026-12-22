@@ -242,8 +242,8 @@ struct TaskRow: View {
     @State private var hot = false
     @State private var boxHot = false
     @State private var delHot = false
-    @State private var editText = ""
     @FocusState private var editing: Bool
+    @State private var keys = PickKeys()
 
     var body: some View {
         let rowH = m.sp(34, 26)
@@ -276,14 +276,16 @@ struct TaskRow: View {
                 // the title, or the box it is edited in
                 Group {
                     if model.editId == t.id {
-                        TextField("", text: $editText, onCommit: { model.finishEdit(t, editText, keep: true) })
+                        TextField("", text: Binding(get: { model.editText }, set: { model.editText = $0 }))
                             .textFieldStyle(.plain)
                             .font(m.font(13.5))
                             .foregroundColor(T.text)
                             .focused($editing)
-                            .onExitCommand { model.finishEdit(t, editText, keep: false) }
-                            .onAppear { editText = t.title; DispatchQueue.main.async { editing = true } }
-                            .onChange(of: editing) { f in if !f && model.editId == t.id { model.finishEdit(t, editText, keep: true) } }
+                            .onSubmit { model.finishEdit(t, keep: true) }
+                            .onExitCommand { model.finishEdit(t, keep: false) }
+                            .onAppear { DispatchQueue.main.async { editing = true }; keys.start(key: editKey, up: editUp) }
+                            .onDisappear { keys.stop() }
+                            .onChange(of: editing) { f in if !f { editLeft() } }
                     } else {
                         Text(t.title)
                             .font(m.font(13.5))
@@ -291,12 +293,7 @@ struct TaskRow: View {
                             .strikethrough(t.done, color: T.muted)
                             .lineLimit(m.slim ? 2 : nil)
                             .fixedSize(horizontal: false, vertical: true)
-                            .onTapGesture {
-                                if t.done { return }
-                                model.editId = t.id
-                                model.shell?.window.makeKey()
-                                model.changed()
-                            }
+                            .onTapGesture { model.beginEdit(t) }
                     }
                 }
                 .padding(.top, m.sp(8, 5)).padding(.bottom, m.sp(9, 6)).padding(.trailing, m.sp(6, 4))
@@ -337,14 +334,52 @@ struct TaskRow: View {
             )
             .contentShape(Rectangle())
             .onHover { hot = $0 }
-            .help(model.full || t.done ? "" : t.title + "\n" + AppModel.infoText(t))
+            .help(rowTip)
 
             if t.done && m.slim {
                 DoneNoteText(t: t)
                     .padding(.leading, rowOver + ck + m.sp(10, 8)).padding(.top, -4).padding(.bottom, 5)
             }
+            if model.editId == t.id {
+                // its energy and time underneath, as when adding; in the corner panel over the whole width
+                PicksView(p: model.editPicks, enter: { model.finishEdit(t, keep: true) }, leave: { model.finishEdit(t, keep: false) })
+                    .padding(.leading, m.slim ? rowOver : rowOver + ck + m.sp(10, 8)).padding(.trailing, rowOver)
+                    .padding(.bottom, m.sp(12, 9))
+                    .onChange(of: model.editPicks.otherOn) { on in if !on { editLeft() } }
+            }
             if model.whenOpenId == t.id && !t.done { WhenStrip(t: t) }
         }
+        .onHover { inside in if model.editId == t.id { model.editPicks.inside = inside } }
+    }
+
+    var rowTip: String {
+        if model.full || t.done || model.editId == t.id { return "" }
+        return t.title + "\n" + AppModel.infoText(t) + "\nClick the title to change any of it"
+    }
+
+    /// The title and the buttons are one thing: moving between them does not end the edit, leaving both does.
+    func editLeft() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            if model.editId == t.id && !editing && !model.editPicks.otherOn && !model.demoRun { model.finishEdit(t, keep: true) }
+        }
+    }
+
+    func editKey(_ e: NSEvent) -> Bool {
+        let p: Picks = model.editPicks
+        guard editing, model.editId == t.id, e.window === model.shell?.window else { return false }
+        if p.line > 0 {
+            if e.keyCode == 36 || e.keyCode == 76 { model.finishEdit(t, keep: true); return true }
+            if e.keyCode == 53 { model.finishEdit(t, keep: false); return true }
+        }
+        if p.key(e) { return true }
+        if p.line > 0 { p.line = 0 } // any other key is typed into the title
+        return false
+    }
+
+    /// The mouse button went up: a click anywhere else ends the edit.
+    func editUp() {
+        if model.editPicks.line > 0 { model.editPicks.line = 0 }
+        if model.editId == t.id && !model.editPicks.inside { model.finishEdit(t, keep: true) }
     }
 }
 
@@ -421,10 +456,10 @@ struct DueChip: View {
     }
 }
 
-/// Effort as one to three bars, then "phys", then the length. One click on the bars cycles the effort; one click on
-/// the length steps 15 -> 30 -> 45 -> 60 -> 90 -> none (TaskTags.nextLen), so a task saved without one can be given one.
+/// Energy as one to three bars, then "phys", then the length. A click on either opens the task with the buttons for both
+/// (AddView.swift).
 /// With no length set it reads "+ duration", faint but always shown (only on hover on a row that also shows a date,
-/// where it takes no room until then); empty effort bars show only on hover. Port of EnergyTag (UiEnergy.cs).
+/// where it takes no room until then); empty bars show only on hover. Port of EnergyTag (UiEnergy.cs).
 struct EnergyTag: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.m) var m
@@ -446,26 +481,24 @@ struct EnergyTag: View {
     }
 
     func barsPart(_ level: String?, _ bars: Int) -> some View {
-        let tip: String = (level == nil ? "Effort: not set" : "Effort: " + (level ?? "")) + " · click to change"
+        let tip: String = (level == nil ? "Energy: not set" : "Energy: " + (level ?? "")) + " · click to change"
         let shown: Double = bars > 0 || rowHot ? 1 : 0
         return Bars(level: bars).padding(.leading, 2).padding(.trailing, 5)
             .opacity(shown)
             .contentShape(Rectangle())
-            .onTapGesture { model.cycleEnergy(t) }
+            .onTapGesture { model.beginEdit(t) }
             .help(tip)
     }
 
     func lenPart(_ hasLen: Bool) -> some View {
-        let next: Int = TaskTags.nextLen(t.minutes)
         let label: String = hasLen ? TaskTags.len(t.minutes) : "+ duration"
         let color: Color = hasLen ? T.muted : T.faint
-        let nextText: String = next == 0 ? "none" : String(next) + " min"
-        let tip: String = hasLen ? "Length: " + String(t.minutes) + " min · click for " + nextText
-                                 : "No length · click to set one (" + String(Planner.defaultMinutes) + " min is assumed)"
+        let tip: String = hasLen ? "Time: " + String(t.minutes) + " min · click to change"
+                                 : "No time set · click to set one (" + String(Planner.defaultMinutes) + " min is assumed)"
         return Text(label).font(m.font(10.5)).foregroundColor(color)
             .padding(.trailing, 2)
             .contentShape(Rectangle())
-            .onTapGesture { model.stepLength(t) }
+            .onTapGesture { model.beginEdit(t) }
             .help(tip)
     }
 }

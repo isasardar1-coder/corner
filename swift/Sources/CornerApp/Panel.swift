@@ -432,7 +432,7 @@ final class PanelController: NSObject, NSMenuDelegate {
         gen += 1
         let g = gen
         model.whenOpenId = nil
-        if let id = model.editId, let t = model.data.tasks.first(where: { $0.id == id }) { model.finishEdit(t, t.title, keep: false) }
+        if let id = model.editId, let t = model.data.tasks.first(where: { $0.id == id }) { model.finishEdit(t, keep: false) }
         peekUntil = 0
         fx.freezeGlides()
         let fly = fx.back && fx.live
@@ -716,7 +716,19 @@ final class PanelController: NSObject, NSMenuDelegate {
             }
             model.input = ""
         }
-        if mode == "plan" || mode == "applied" || mode == "priority" || mode == "paused" || mode == "order" || mode == "swap" {
+        if mode.hasPrefix("block") { // a clinic every day and tonight's night shift, held in memory only
+            let bd: Date = SleepLog.today(AppModel.now())
+            let clinic = FixedBlock(id: "demo1")
+            let night = FixedBlock(id: "demo2")
+            FixedBlocks.apply(clinic, "Clinic daily 9:00-13:00", bd)
+            FixedBlocks.apply(night, "Night shift today 20:00-08:00", bd)
+            FixedBlocks.data = BlockData(blocks: [clinic, night])
+        }
+        if mode == "addlast" || mode == "editing" {
+            model.input = "Emails !low 25m"
+            model.addTask()
+        }
+        if mode == "plan" || mode == "blockplan" || mode == "applied" || mode == "priority" || mode == "paused" || mode == "order" || mode == "swap" {
             for s in ["Tidy desk", "Anki insertion !low 20m", "Review animation !med", "Emails !low", "Write concept 14 !high 45m"] {
                 model.input = s
                 model.addTask()
@@ -764,6 +776,17 @@ final class PanelController: NSObject, NSMenuDelegate {
         switch mode {
         case "all": model.allOpen = true
         case "adding": model.addOpen = true
+        case "addtype", "addlast": // a task being added: with its tags and day typed, and one that was done before
+            model.addOpen = true
+            model.input = mode == "addtype" ? "Quarterly report !high 45m friday" : "Emails"
+        case "addrow": model.input = "" // Full Mode: the add box as one line
+        case "editing": // a task open to change it
+            model.allOpen = true
+            if let t = model.data.tasks.first(where: { $0.title == "Emails" }) { model.beginEdit(t) }
+        case "need": model.statOpen[2] = true; model.needOpen = true
+        case "blocks": model.setTab(1)
+        case "blockplan": model.setTab(1); model.makePlan()
+        case "blockset": model.toggleSettings()
         case "energy", "split", "nap", "real": model.setTab(1)
         case "plan": model.setTab(1); model.makePlan()
         case "applied", "swap": model.makePlan(); model.applyPlan(); model.setTab(0); model.allOpen = true
@@ -772,7 +795,7 @@ final class PanelController: NSObject, NSMenuDelegate {
         case "debt": model.statOpen[1] = true; model.debtOpen = true
         case "needcard": // the sleep-need suggestion (NeedHintCard), as "needcard" on Windows
             Settings.set("SleepNeed", 7); model.refreshEnergy(opening: false); model.setTab(1)
-            let r = NeedEstimate.Result(); r.ready = true; r.need = 7.75; r.low = 7.5; r.high = 8; r.days = 21; r.fresher = 1.3
+            let r = NeedEstimate.Result(); r.ready = true; r.need = 7.75; r.low = 7.5; r.high = 8; r.nights = 21; r.fresher = 1.3
             model.needHint = r; model.changed()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.model.needHint = r; self?.model.changed() }
         case "settings": model.toggleSettings()

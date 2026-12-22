@@ -43,17 +43,17 @@ extension AppModel {
 
     // ------------------------------------------------------------ the energy counter's number
 
-    /// The counter's level (0..1) for the curve's level v, matched to your corrections (feel.csv, read once).
-    func feelMap(_ v: Double, _ now: Date) -> Double {
+    /// The counter's level now (0..1): the rating you would give, from your check-ins and the percentages you typed (Personal.swift).
+    func feltLevel(_ e: EnergyDay, _ now: Date) -> Double {
         if feelEntries == nil { feelEntries = Calibration.read() }
         let all: [Calibration.Entry] = feelEntries ?? []
-        return Calibration.map(v, all, now)
+        return Personal.now(e, now, all)
     }
 
     /// The energy counter's number now, as the panel shows it; -1 when there is no curve.
     func energyPct(_ now: Date) -> Double {
         guard let e = energy else { return -1 }
-        let level: Double = feelMap(e.allAt(now), now)
+        let level: Double = feltLevel(e, now)
         return max(1, min(100, NetFormat.round(level * 100)))
     }
 

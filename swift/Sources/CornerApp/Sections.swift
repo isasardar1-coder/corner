@@ -1,8 +1,8 @@
 // Corner for macOS - Full Mode's sections: two columns of them, each of which can be dragged to another place in
-// either column by the dots at its right edge. To begin with (Settings has "Reset"):
+// either column by the dots at its right edge. To begin with:
 //   tasks column:  the open tasks, add a task, then Plan
 //   energy column: the chart, the icons (slept, nap, debt, rate, need) with what they open, routines, the done tasks
-// "Energy left" in Settings swaps the two columns as they are. Port of FullLayout.cs.
+// (A "SwapSides" of 1 in settings.json, from an earlier version, still swaps the two columns as they are.) Port of FullLayout.cs.
 import AppKit
 import SwiftUI
 import CornerCore
@@ -24,8 +24,6 @@ enum Sec {
             return pa == pb ? a < b : pa < pb
         }
     }
-
-    static func reset() { for k in 0..<count { Settings.set(keys[k], Double(home[k])) } }
 
     /// Puts section k into a column, before the section `before` (-1: at the end).
     static func move(_ k: Int, _ col: Int, before: Int) {
@@ -358,6 +356,7 @@ struct StatsSection: View {
                 if model.statOpen.contains(true) { StatsRow(e: e) }
                 NeedHintCard(e: e)
                 if model.debtOpen && model.statOpen[1] { DebtCard(e: e) }
+                if model.needOpen && model.statOpen[2] { NeedPanel(e: e) }
                 if NapsBlock.shown(model, e) { NapsBlock(e: e) }
             }
         }
